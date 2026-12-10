@@ -1,7 +1,7 @@
 {
   "name": "konjugate-logistics",
-  "version": "1.0.4",
-  "minimumKonjugateVersion": "2.0.2",
+  "version": "1.0.5",
+  "minimumKonjugateVersion": "2.3.6",
   "private": true,
   "type": "module",
   "description": "Logistics toolbox for Konjugate.",

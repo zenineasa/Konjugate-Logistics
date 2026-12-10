@@ -52,7 +52,8 @@ jobs:
             - name: Sign the built packages
               working-directory: konjugate-logistics
               env:
-                  LOGISTICS_SIGNING_PRIVATE_KEY: ${{ secrets.LOGISTICS_SIGNING_PRIVATE_KEY }}
+                  LOGISTICS_SIGNING_ECDSA_P521_KEY: ${{ secrets.LOGISTICS_SIGNING_ECDSA_P521_KEY }}
+                  LOGISTICS_SIGNING_ML_DSA_87_KEY: ${{ secrets.LOGISTICS_SIGNING_ML_DSA_87_KEY }}
               run: node scripts/signPackage.mjs
             - name: Verify the signatures against the registry
               working-directory: konjugate-logistics
