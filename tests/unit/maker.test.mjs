@@ -84,7 +84,7 @@ test('the builder is sent a maker as its store of what it uses and its making, a
 test('a maker is saved to the CSV with its recipe, and read back with it', () => {
     const { pins, links } = bakeryNetwork();
     const text = writeSites(pins, links, categories);
-    assert.match(text, /^Bakery,maker,46,8\.95,40,,,,,Mill,,,,Bread from Flour:0\.8$/m);
+    assert.match(text, /^Bakery,maker,46,8\.95,40,,,,,Mill,,,,Bread from Flour:0\.8,$/m);
     const read = parseSites(text);
     assert.deepEqual(read.errors, []);
     const back = networkFromSites(read.sites, [], categories);

@@ -1204,6 +1204,34 @@ try {
         assert.match(await page.textContent('#scenarioResult .headline'), /^This run is the baseline's in every figure, to the last digit: .* Do not read this as "nothing was lost"\.$/);
         assert.equal(await stateOf(() => window.logisticsToolboxState.scenario.unchanged), true);
         host.dropChanges = false;
+        // Two builds that sized their fleets differently, set side by side: the comparison says so, and gives this network
+        // the other run's fleets, as the user's own on each link's card, in one step.
+        await page.click('#runScenarioButton');
+        await page.waitForFunction(() => window.logisticsToolboxState.scenario && !window.logisticsToolboxState.scenario.unchanged && !window.logisticsToolboxState.busy, null, { timeout: 120000 }).catch(fail);
+        const before = await stateOf(() => window.logisticsToolboxState.runs.at(-1).number);
+        // Supplier 1 supplying ten times as much: the build sizes larger fleets on its links and their warehouses'.
+        await clickAt(placements[0][1]);
+        await page.waitForSelector('#selectionCard:not([hidden]) #field-supply');
+        await page.fill('#field-supply', '500');
+        await page.dispatchEvent('#field-supply', 'change');
+        // Build model, in the Model step (hidden while the Scenarios step is shown).
+        await page.evaluate(() => document.querySelector('#buildButton').click());
+        await page.waitForFunction((at) => window.logisticsToolboxState.built?.builtAt > at && !window.logisticsToolboxState.busy, await stateOf(() => window.logisticsToolboxState.built.builtAt), { timeout: 120000 }).catch(fail);
+        await page.click('#runScenarioButton');
+        await page.waitForFunction((number) => window.logisticsToolboxState.runs.at(-1)?.number === number + 1 && !window.logisticsToolboxState.busy, before, { timeout: 120000 }).catch(fail);
+        await page.waitForSelector('#scenarioResult .fleetsDiffer', { timeout: 10000 }).catch(async (error) => fail(new Error(`${error.message}\nRuns: ${await page.evaluate(() => JSON.stringify(window.logisticsToolboxState.runs.slice(-3).map((run) => ({ number: run.number, builtAt: run.builtAt, fleets: run.fleets }))))}\nComparison: ${await page.evaluate(() => document.querySelector('#scenarioResult .comparison')?.textContent ?? 'none')}\nCompared with: ${await stateOf(() => String(window.logisticsToolboxState.compareWith))}, the result's run ${await stateOf(() => String(window.logisticsToolboxState.scenario?.run))}\nResult: ${(await page.textContent('#scenarioResult')).slice(0, 600)}`)));
+        assert.match(await page.textContent('#scenarioResult .fleetsDiffer'), new RegExp(`^The two builds have different fleets on \\d+ links?: [\\d.,]+ vehicles in all in run ${before + 1}, [\\d.,]+ in run ${before}\\.`));
+        const kept = await page.evaluate((number) => window.logisticsToolboxState.runs.find((run) => run.number === number).fleets, before);
+        const vehiclesBefore = await stateOf(() => JSON.stringify(window.logisticsToolboxState.links.map((link) => link.vehicles ?? null)));
+        await page.click('#useFleetsButton');
+        assert.match(await page.textContent('#scenarioStatus'), new RegExp(`^\\d+ links? given run ${before}'s fleets`));
+        const given = (await stateOf(() => window.logisticsToolboxState.links.map((link) => {
+            const name = (id) => window.logisticsToolboxState.pins.find((pin) => pin.id === id).name;
+            return [`${name(link.from)} → ${name(link.to)}`, link.vehicles ?? null, link.basis];
+        }))).filter(([key]) => kept[key]);
+        assert.ok(given.length > 0 && given.every(([key, vehicles, basis]) => basis === 'user' && vehicles?.length && vehicles.every((item) => item.fleet === Math.round(kept[key][item.type]))), `each link given run ${before}'s fleet: ${JSON.stringify(given)}`);
+        await page.click('#undoButtonTool');
+        assert.equal(await stateOf(() => JSON.stringify(window.logisticsToolboxState.links.map((link) => link.vehicles ?? null))), vehiclesBefore, 'one step undoes it');
         noErrors();
     }
 
@@ -1224,6 +1252,32 @@ try {
     await page.waitForFunction(() => window.logisticsToolboxState.pins.some((pin) => pin.name === 'Port Alder' && pin.role === 'port'), null, { timeout: 10000 }).catch(fail);
     assert.equal(await page.locator('#map .site.dropped').count(), 1, 'Birch Harbour is still a suggestion');
     assert.equal(await page.isVisible('#portSettings'), true, 'the port settings show once there is a port');
+    // A port's time in the yard: 72 hours, assumed, on its card until the port's own figure is given.
+    await clickAt(await stateOf(() => window.logisticsToolboxState.pins.find((pin) => pin.name === 'Port Alder')));
+    await page.waitForSelector('#selectionCard:not([hidden]) #field-yardHours');
+    assert.equal(await page.inputValue('#field-yardHours'), '72');
+    assert.equal(await page.evaluate(() => document.querySelector('#field-yardHours').closest('.field').querySelector('.basis').textContent), 'assumed');
+    await page.fill('#field-yardHours', '22.7');
+    await page.dispatchEvent('#field-yardHours', 'change');
+    assert.deepEqual(await stateOf(() => window.logisticsToolboxState.pins.find((pin) => pin.name === 'Port Alder').fields.yardHours), { value: 22.7, basis: 'user' });
+    // Goods counted in TEU: an assumed figure is said in TEU (a store's 5 pallets a day, 0.5 TEU; a heavy truck's 30, 3),
+    // one the user gave as given, and the whole is one step to undo.
+    const unitOf = (selector) => page.evaluate((field) => document.querySelector(field).nextElementSibling.textContent, selector);
+    await clickAt(await stateOf(() => window.logisticsToolboxState.pins.find((pin) => pin.name === 'Store 2')));
+    await page.waitForSelector('#selectionCard:not([hidden]) #field-demand');
+    assert.deepEqual([await page.inputValue('#field-demand'), await unitOf('#field-demand')], ['5', 'pallets a day']);
+    await page.click('#goods summary');
+    await page.selectOption('#goodsUnitSelect', 'TEU');
+    await page.waitForFunction(() => document.querySelector('#field-demand')?.value === '0.5', null, { timeout: 10000 }).catch(fail);
+    assert.equal(await unitOf('#field-demand'), 'TEU a day');
+    assert.equal(await page.textContent('#goodsSummary'), 'in TEU');
+    const heavyCapacity = '#vehicleList [data-type="heavyTruck"] [data-vehicle-field="capacity"]';
+    assert.deepEqual([await page.inputValue(heavyCapacity), await unitOf(heavyCapacity)], ['3', 'TEU']);
+    assert.equal(await stateOf(() => window.logisticsToolboxState.pins.find((pin) => pin.name === 'Store 2').fields.demand.value), 5, 'the assumed figure is kept in pallets, and said in TEU');
+    await page.click('#undoButtonTool');
+    assert.equal(await stateOf(() => window.logisticsToolboxState.goodsUnit), 'pallets');
+    await page.waitForFunction(() => document.querySelector('#field-demand')?.value === '5', null, { timeout: 10000 }).catch(fail);
+    assert.equal(await page.inputValue(heavyCapacity), '30');
     // Towns: the top two adopted from the list.
     await page.click('[data-fetch-source="towns"]');
     await page.waitForFunction(() => window.logisticsToolboxState.suggestions.towns, null, { timeout: 30000 }).catch(fail);
@@ -1242,7 +1296,7 @@ try {
     assert.deepEqual(parsed.errors, []);
     const all = await pins();
     assert.deepEqual([...parsed.sites.ports, ...parsed.sites.zones, ...parsed.sites.towns].map((site) => site.name).sort(), all.map((pin) => pin.name).sort());
-    assert.match(csv, /^Harbour shop,store,[-\d.]+,[-\d.]+,20,,,,,Warehouse 1,,,,$/m);
+    assert.match(csv, /^Harbour shop,store,[-\d.]+,[-\d.]+,20,,,,,Warehouse 1,,,,,$/m);
 
     // 10. The session, kept with the project, restores the network on reopening.
     const kept = { pins: await pins(), links: (await links()).map((link) => [link.from, link.to, link.basis]) };

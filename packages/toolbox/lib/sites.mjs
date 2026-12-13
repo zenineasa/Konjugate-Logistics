@@ -2,7 +2,7 @@
 
 // A CSV of the user's own sites, the network they place on the map saved as a table, or one made in a spreadsheet:
 //
-//   name,kind,latitude,longitude,teuPerDay,floorArea,population,capacity,cover,from,mix,leadDays,makes,recipe
+//   name,kind,latitude,longitude,teuPerDay,floorArea,population,capacity,cover,from,mix,leadDays,makes,recipe,yardHours
 //   Harbour terminal,port,24.81,54.65,420,,,,,,,,
 //   Dairy,supplier,24.90,54.90,30,,,,,,Chilled:100,Chilled:0.5,45
 //   Our depot,warehouse,24.95,55.02,,18000,,4000,3,Harbour terminal|Dairy,,,
@@ -15,7 +15,8 @@
 // stock it aims to hold) are a warehouse's, store's or dark store's. `from` names the sites it is supplied
 // from, separated by |, so a saved network keeps its links. `mix` is a source's or a demand site's own mix of product
 // categories, by name with a weight each (a category it leaves out it does not carry; empty: the usual shares),
-// `leadDays` a supplier's own lead time for a category, in days, and `makes` the most a supplier can make a day. A
+// `leadDays` a supplier's own lead time for a category, in days, `makes` the most a supplier can make a day, and
+// `yardHours` a port's normal time in the yard, in hours. A
 // category the network does not have is said and left out. Only name, kind, latitude and longitude are required.
 // Headers are matched loosely (lat, lng, ...).
 
@@ -41,7 +42,8 @@ const aliases = {
     population: ['population', 'pop', 'weight'], capacity: ['capacity', 'storage', 'storage capacity', 'storagecapacity'],
     cover: ['cover', 'cover days', 'stock cover', 'coverdays'], from: ['from', 'supplied from', 'served from', 'sources'],
     mix: ['mix', 'categories', 'category mix'], leadDays: ['leaddays', 'lead days', 'lead time', 'leadtime'], makes: ['makes', 'can make', 'most it can make'],
-    recipe: ['recipe', 'makes from']
+    recipe: ['recipe', 'makes from'],
+    yardHours: ['yardhours', 'yard hours', 'time in the yard', 'port dwell', 'dwell hours']
 };
 // A maker's recipe as the CSV writes it: "Bread from Flour:0.8", what it makes, what it uses and how much of it for
 // each pallet made.
@@ -137,6 +139,10 @@ export function parseSites(text) {
         const mix = namedNumbers(cell('mix'), separator);
         const lead = namedNumbers(cell('leadDays'), separator);
         const makes = number(cell('makes'));
+        // A port's normal time in the yard, in hours.
+        const yardHours = number(cell('yardHours'));
+        if (Number.isNaN(yardHours) || (yardHours !== null && yardHours < 0)) errors.push(`Line ${lineNumber}: yardHours for ${name} is not a number of zero or more.`);
+        if (yardHours > 0 && role !== 'port') warnings.push(`Line ${lineNumber}: only a port has a time in the yard, so ${name}'s is not used.`);
         for (const part of [...mix.wrong, ...lead.wrong]) errors.push(`Line ${lineNumber}: "${part}" for ${name} is not a category and a number, as in Chilled:30.`);
         if (Number.isNaN(makes) || (makes !== null && makes < 0)) errors.push(`Line ${lineNumber}: makes for ${name} is not a number of zero or more.`);
         if (role === 'warehouse' && Object.keys(mix.values).length) warnings.push(`Line ${lineNumber}: a warehouse carries what passes through it, so its mix is not used.`);
@@ -148,7 +154,7 @@ export function parseSites(text) {
             ...(role === 'maker' && recipe && Number(recipe[3]) > 0 ? { recipe: { makes: recipe[1].trim(), uses: recipe[2].trim(), perUnit: Number(recipe[3]) }, ...(teuPerDay > 0 ? { teuPerDay } : {}) } : role === 'maker' && teuPerDay > 0 ? { teuPerDay } : {}),
             ...(stocked && capacity > 0 ? { capacity } : {}), ...(stocked && cover > 0 ? { coverDays: cover } : {})
         };
-        if (kind === 'port') sites.ports.push({ ...site, ...(role === 'supplier' ? { supplier: true } : {}), ...(teuPerDay > 0 ? { teuPerDay, teuPerDayBasis: 'user' } : {}), significance: Infinity });
+        if (kind === 'port') sites.ports.push({ ...site, ...(role === 'supplier' ? { supplier: true } : {}), ...(teuPerDay > 0 ? { teuPerDay, teuPerDayBasis: 'user' } : {}), ...(role === 'port' && yardHours > 0 ? { yardHours, yardHoursBasis: 'user' } : {}), significance: Infinity });
         if (kind === 'zone') {
             if (teuPerDay && role !== 'maker') warnings.push(`Line ${lineNumber}: a warehouse's teuPerDay is not used; its flow follows the customers it serves.`);
             sites.zones.push({ ...site, floorAreaSquareMetres: floorArea ?? null, floorAreaBasis: floorArea ? 'user' : null, significance: Infinity });
@@ -174,7 +180,7 @@ export function writeSites(pins, links = [], categories = []) {
         const lead = pin.role === 'supplier' ? categories.filter((category) => Number(pin.leadDays?.[category.id]) > 0).map((category) => `${category.name}:${Number(pin.leadDays[category.id])}`).join('|') : '';
         const named = (id) => categories.find((category) => category.id === id)?.name;
         const recipe = pin.role === 'maker' && pin.recipe && named(pin.recipe.makes) && named(pin.recipe.uses) ? recipeText(named(pin.recipe.makes), named(pin.recipe.uses), Number(pin.fields?.perUnit?.value) || 1) : '';
-        return [pin.name, roleNames[pin.role], Number(pin.lat.toFixed(6)), Number(pin.lon.toFixed(6)), volume, own(pin, 'floorArea'), own(pin, 'population'), own(pin, 'capacity'), own(pin, 'cover'), from.join('|'), mix, lead, pin.role === 'supplier' || pin.role === 'maker' ? own(pin, 'makes') : '', recipe].map(quote).join(',');
+        return [pin.name, roleNames[pin.role], Number(pin.lat.toFixed(6)), Number(pin.lon.toFixed(6)), volume, own(pin, 'floorArea'), own(pin, 'population'), own(pin, 'capacity'), own(pin, 'cover'), from.join('|'), mix, lead, pin.role === 'supplier' || pin.role === 'maker' ? own(pin, 'makes') : '', recipe, pin.role === 'port' ? own(pin, 'yardHours') : ''].map(quote).join(',');
     });
-    return `name,kind,latitude,longitude,teuPerDay,floorArea,population,capacity,cover,from,mix,leadDays,makes,recipe\n${rows.join('\n')}\n`;
+    return `name,kind,latitude,longitude,teuPerDay,floorArea,population,capacity,cover,from,mix,leadDays,makes,recipe,yardHours\n${rows.join('\n')}\n`;
 }

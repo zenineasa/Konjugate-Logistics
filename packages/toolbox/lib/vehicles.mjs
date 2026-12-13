@@ -18,9 +18,10 @@
 
 import { calendarProblem, changeCalendar, wholeCalendar } from './calendars.mjs';
 import { linkMode, modes } from './modes.mjs';
+import { assumedInGoods } from './goods.mjs';
 
 export const vehicleFields = [
-    { key: 'capacity', label: 'Capacity', unit: 'pallets', digits: 1, detail: 'What one vehicle carries, in the pallets the network counts in.' },
+    { key: 'capacity', label: 'Capacity', unit: 'pallets', goods: 'amount', digits: 1, detail: 'What one vehicle carries, in the pallets the network counts in.' },
     { key: 'costPerKm', label: 'Cost per km', unit: 'a km', digits: 2, detail: 'Running cost (fuel, tyres, driver time on the road) per kilometre driven, loaded or empty.' },
     { key: 'costPerDay', label: 'Cost per day', unit: 'a day', digits: 0, detail: 'Fixed cost of having one (lease, insurance, driver), busy or idle.' },
     { key: 'speed', label: 'Top speed', unit: 'km/h', digits: 0, detail: 'A link takes at least its length at this speed, however fast its roads are.' },
@@ -193,11 +194,16 @@ export function linkVehicleProblem(vehicles, kind, catalogue, { from = 'the ware
 }
 
 // The catalogue as the model builder reads it: plain numbers, each with where it came from.
-export function catalogueForModel(catalogue) {
+export function catalogueForModel(catalogue, goodsUnit = 'pallets') {
+    // An assumed capacity is in pallets: in a network of TEU, a tenth as many (one the user gave is as they gave it).
+    const valueOf = (type, field) => {
+        const given = type.fields[field.key];
+        return Number(given.basis === 'assumed' ? assumedInGoods(field, given.value, goodsUnit) : given.value);
+    };
     return catalogue.map((type) => ({
         id: type.id, name: type.name, mode: typeMode(type), toStores: type.toStores, refrigerated: Boolean(type.refrigerated),
         ...(wholeCalendar(type.hours) ? { hours: wholeCalendar(type.hours) } : {}),
-        ...Object.fromEntries(vehicleFields.map((field) => [field.key, Number(type.fields[field.key].value)])),
+        ...Object.fromEntries(vehicleFields.map((field) => [field.key, valueOf(type, field)])),
         basis: Object.fromEntries(vehicleFields.map((field) => [field.key, type.fields[field.key].basis]))
     }));
 }

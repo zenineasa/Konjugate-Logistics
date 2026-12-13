@@ -71,6 +71,7 @@ The command key is Ctrl on Windows and Linux and ⌘ on a Mac (see Platforms).
 | Set the hours a site keeps (open, receives, dispatches) | The hours and the days on its card (empty, every day: round the clock) | | |
 | Add or change a holiday or peak | Holidays and peaks in the Network step: its name, days, effect on each category's demand, the days before and after, and whether suppliers dispatch; Add a holiday or peak; ✕ to delete one | | |
 | Say what money is in | Money in the Network step: the currency, as a word or a symbol | | |
+| Count goods in pallets or TEU | Goods in the Network step: pallets, or TEU for a network of containers; one step to undo | | Tab to it, then the arrow keys |
 | Run the network as planned | The network as planned, in the Scenarios step's picker; Run it as planned | | |
 | Change a category | Categories in the Network step: its name, usual share, supplier lead time, how long it keeps, the value of a pallet of it and "Needs refrigerated vehicles"; Add a category; ✕ to delete one | | |
 | Give a site its own mix of categories | The share beside each category on its card (0: it does not carry it); Use the usual shares | | |
@@ -95,6 +96,7 @@ The command key is Ctrl on Windows and Linux and ⌘ on a Mac (see Platforms).
 | Compare candidate sites | A new site, in the Scenarios step's picker: under which disruption; Build and compare them | | |
 | Rank the failures | The weakest link, in the Scenarios step's picker: tick what may fail, Run them all and rank; Run it beside one to run it alone | | |
 | Set a run beside another | Set beside, under the scenario's result (the run before it unless chosen; nothing to hide it) | | Tab to it, then the arrow keys |
+| Compare two builds on the same fleets | Give this network run N's fleets, under Set beside when the two builds' fleets differ: each link's fleet set as yours, one step to undo | | Tab to it, then Enter |
 | Read a run's details | Details, under its result | | |
 | Read how the costs are worked out, and go to an input | How these costs are worked out, under a result's costs and under a comparison of sites; an input's name goes to where it is set (a vehicle type, a site's or a link's card, a category) | The map's menu, "How these costs are worked out" | `C` opens or folds it |
 

@@ -123,6 +123,8 @@ function resolvePin(entry, known, kind) {
     const lost = Number(entry.lostShare);
     if (entry.lostShare !== undefined && entry.lostShare !== null && lost >= 0 && lost <= 1) Object.assign(site, { lostShare: lost, lostShareBasis: entry.lostShareBasis === 'assumed' ? 'assumed' : 'user' });
     if (Number(entry.saleValue) > 0) Object.assign(site, { saleValue: Number(entry.saleValue), saleValueBasis: entry.saleValueBasis === 'assumed' ? 'assumed' : 'user' });
+    // A port's normal time in the yard, in hours.
+    if (Number(entry.yardHours) > 0) Object.assign(site, { yardHours: Number(entry.yardHours), yardHoursBasis: entry.yardHoursBasis === 'assumed' ? 'assumed' : 'user' });
     if (base && (entry.lat !== base.lat || entry.lon !== base.lon)) site.moved = true;
     return site;
 }

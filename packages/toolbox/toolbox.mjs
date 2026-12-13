@@ -17,9 +17,10 @@ import { compareSites } from './lib/siteComparison.mjs';
 import { explainCosts, reportedCosts } from './lib/costs.mjs';
 import { checkedMapLink, checksumUrlOf, mapAge, mapServers } from './lib/mapServers.mjs';
 import { bytesText, keptAs, proposeSource } from './lib/mapSource.mjs';
-import { cleanCurrency, differs, money, moneyIn, outNoise, runningCostWords, sameSeries, shortDays, storesParts, unchangedText } from './lib/summary.mjs';
+import { cleanCurrency, differs, money, moneyIn, outNoise, runningCostWords, sameSeries, shortDays, storesParts, unchangedText, yardLine } from './lib/summary.mjs';
+import { fleetDifference, fleetsOfBuild, fleetsToGive } from './lib/fleets.mjs';
 import { createHoliday, describeHoliday, holidayProblem } from './lib/holidays.mjs';
-import { completeFields, createPin, defaultRecipe, isCandidate, kindOf, openNetwork, linkId, linkProblem, networkFromSites, networkProblems, networkSelection, pinFromCandidate, roleIds, setCandidate, roles, routeLinks, setField, suggestLinks } from './lib/network.mjs';
+import { assumedInGoods, goodsUnits, inGoods, completeFields, createPin, defaultRecipe, isCandidate, kindOf, openNetwork, linkId, linkProblem, networkFromSites, networkProblems, networkSelection, pinFromCandidate, roleIds, setCandidate, roles, routeLinks, setField, suggestLinks } from './lib/network.mjs';
 import { calibration, calibrationAdvised, calibrationMinimum, formatDuration, googleMapsUrl, howLabels, modelHours, openStreetMapUrl, parseTravelTimes, suspectTime, timeFrom, whenLabels, writeTravelTimes } from './lib/travelTimes.mjs';
 import { affectedAcross, closureAcross, diversionAcross, mergeSeries, siteView } from './lib/builtView.mjs';
 import { calendarKinds, calendarOf, dayNames, describeCalendar, kindsFor, setHours, wholeCalendar } from './lib/calendars.mjs';
@@ -65,7 +66,7 @@ const state = {
     roads: null, router: null,
     // The user's network: pins and links, the suggested links the user deleted and what is selected; and the vehicle
     // types its links run on.
-    pins: [], links: [], dismissed: new Set(), selection: [], selected: null, listRole: 'all', vehicles: defaultCatalogue(), categories: defaultCategoryCatalogue(), holidays: [], currency: '',
+    pins: [], links: [], dismissed: new Set(), selection: [], selected: null, listRole: 'all', vehicles: defaultCatalogue(), categories: defaultCategoryCatalogue(), holidays: [], currency: '', goodsUnit: 'pallets',
     // Suggestions from public data, by source, once asked for; the roles whose answers the host holds.
     suggestions: {}, available: new Set(), sourceTab: null,
     // When the data in hand was fetched, by kind ({ at, cached }), and whether this area was loaded fresh.
@@ -138,7 +139,7 @@ const selectedLinks = () => state.selection.filter((item) => item.kind === 'link
 // kept. Changes of one kind in quick succession (a pin nudged with the arrow keys, a figure typed) are one step.
 const history = { past: [], future: [], lastLabel: null, lastTime: 0 };
 const copyLink = (link) => ({ ...link, ...(link.vehicles ? { vehicles: link.vehicles.map((item) => ({ ...item })) } : {}) });
-const snapshot = () => ({ pins: structuredClone(state.pins), links: state.links.map(copyLink), dismissed: [...state.dismissed], selection: [...state.selection], vehicles: structuredClone(state.vehicles), categories: structuredClone(state.categories), holidays: structuredClone(state.holidays), currency: state.currency, useCalibration: Boolean(state.useCalibration) });
+const snapshot = () => ({ pins: structuredClone(state.pins), links: state.links.map(copyLink), dismissed: [...state.dismissed], selection: [...state.selection], vehicles: structuredClone(state.vehicles), categories: structuredClone(state.categories), holidays: structuredClone(state.holidays), currency: state.currency, goodsUnit: state.goodsUnit, useCalibration: Boolean(state.useCalibration) });
 function checkpoint(label, { merge = false } = {}) {
     const now = performance.now();
     if (merge && label === history.lastLabel && now - history.lastTime < 1500) { history.lastTime = now; return; }
@@ -158,6 +159,7 @@ function restore(network) {
     state.holidays = structuredClone(network.holidays ?? state.holidays);
     renderHolidays();
     state.currency = network.currency ?? '';
+    state.goodsUnit = network.goodsUnit === 'TEU' ? 'TEU' : 'pallets';
     renderMoney();
     state.useCalibration = Boolean(network.useCalibration);
     renderVehicles();
@@ -1348,7 +1350,7 @@ function renderPinList(troubled) {
         const into = state.links.filter((link) => link.to === pin.id).map((link) => pinById(link.from)?.name).filter(Boolean);
         const first = roles[pin.role].fields[0];
         const field = pin.fields[first.key];
-        const figure = field?.value !== null && field?.value !== undefined ? `${number(field.value)} ${first.unit}${field.basis === 'assumed' ? ' (assumed)' : ''}` : '';
+        const figure = field?.value !== null && field?.value !== undefined ? `${number(shownValue(first, field))} ${shownUnit(first)}${field.basis === 'assumed' ? ' (assumed)' : ''}` : '';
         return `<li data-id="${escape(pin.id)}" class="${state.selection.some((item) => item.id === pin.id) ? 'selected' : ''}${troubled.has(pin.id) ? ' problem' : ''}">
             <i class="swatch ${pin.role}"></i><span class="name" title="${escape(pin.name)}">${escape(pin.name)}</span><span class="muted small">${escape(figure)}</span>
             <span class="detail">${escape(roles[pin.role].label)}${into.length ? ` · from ${into.join(', ')}` : ''}${pin.basis === 'sourced' ? ' · from OpenStreetMap' : ''}</span>
@@ -1738,7 +1740,7 @@ function renderVehicles() {
                 <button class="link remove" type="button" data-vehicle-delete title="Delete this type" aria-label="Delete ${escape(type.name)}"${state.vehicles.length === 1 ? ' disabled' : ''}>✕</button></div>
             ${vehicleFields.map((field) => {
                 const value = type.fields[field.key];
-                return `<div class="field" title="${escape(field.detail)}"><label for="vehicle-${escape(type.id)}-${field.key}">${escape(field.label)}</label><span><input type="number" min="0" step="any" id="vehicle-${escape(type.id)}-${field.key}" data-vehicle-field="${field.key}" value="${value.value}"> <span class="muted">${escape(field.unit)}</span></span><span class="basis ${value.basis}">${escape(basisLabel[value.basis])}</span></div>`;
+                return `<div class="field" title="${escape(field.detail)}"><label for="vehicle-${escape(type.id)}-${field.key}">${escape(field.label)}</label><span><input type="number" min="0" step="any" id="vehicle-${escape(type.id)}-${field.key}" data-vehicle-field="${field.key}" value="${shownValue(field, value)}"> <span class="muted">${escape(shownUnit(field))}</span></span><span class="basis ${value.basis}">${escape(basisLabel[value.basis])}</span></div>`;
             }).join('')}
             <div class="field" title="A link carries only vehicles of its own mode: trucks by road, trains by rail, barges by water"><label for="vehicle-${escape(type.id)}-mode">Runs by</label><select id="vehicle-${escape(type.id)}-mode" data-vehicle-mode>${modeIds.map((mode) => `<option value="${mode}" ${typeMode(type) === mode ? 'selected' : ''}>${modes[mode].name}</option>`).join('')}</select></div>
             <label class="row small"><input type="checkbox" data-vehicle-stores ${type.toStores ? 'checked' : ''}${typeMode(type) === 'road' ? '' : ' disabled'}> May deliver to stores and dark stores</label>
@@ -1839,7 +1841,15 @@ function renderMoney() {
     if (!input) return;
     if (document.activeElement !== input) input.value = state.currency;
     $('#moneySummary').textContent = state.currency ? `in ${state.currency}` : 'no currency given';
+    // And what the goods are counted in.
+    if ($('#goodsUnitSelect')) $('#goodsUnitSelect').value = state.goodsUnit;
+    if ($('#goodsSummary')) $('#goodsSummary').textContent = `in ${state.goodsUnit === 'TEU' ? 'TEU' : 'pallets'}`;
 }
+// A figure on a card or a list in the network's unit: an assumed one said in it (a tenth as many TEU as pallets, a price
+// ten times as much), one the user gave as they gave it; and a field's unit in it, where the field counts goods.
+// (Declared, not assigned: the lists are drawn as the window loads, before this line is reached.)
+function shownValue(field, value) { return value?.basis === 'assumed' ? assumedInGoods(field, value.value, state.goodsUnit) : value?.value; }
+function shownUnit(field) { return field.goods ? inGoods(field.unit, state.goodsUnit) : field.unit; }
 function wireMoney() {
     $('#currencyInput')?.addEventListener('change', (event) => {
         const next = cleanCurrency(event.target.value);
@@ -1849,6 +1859,17 @@ function wireMoney() {
         renderMoney();
         networkChanged();
         if (state.scenario || state.ranking || state.siteComparison) renderScenarioResult();
+    });
+    $('#goodsUnitSelect')?.addEventListener('change', (event) => {
+        const next = event.target.value === 'TEU' ? 'TEU' : 'pallets';
+        if (next === state.goodsUnit) return;
+        checkpoint(`counting goods in ${next}`);
+        state.goodsUnit = next;
+        renderMoney();
+        renderVehicles();
+        renderCategories();
+        $('#selectionCard').dataset.for = '';
+        networkChanged();
     });
 }
 
@@ -1950,7 +1971,7 @@ function renderCategories() {
                 <button class="link remove" type="button" data-category-delete title="Delete this category" aria-label="Delete ${escape(category.name)}"${state.categories.length === 1 ? ' disabled' : ''}>✕</button></div>
             ${categoryFields.map((field) => {
                 const value = category.fields[field.key];
-                return `<div class="field" title="${escape(field.detail)}"><label for="category-${escape(category.id)}-${field.key}">${escape(field.label)}</label><span><input type="number" min="0" step="any" id="category-${escape(category.id)}-${field.key}" data-category-field="${field.key}" value="${value.value ?? ''}"${field.optional ? ' placeholder="they keep"' : ''}> <span class="muted">${escape(field.unit)}</span></span><span class="basis ${value.basis ?? ''}">${escape(basisLabel[value.basis] ?? value.basis ?? '')}</span></div>`;
+                return `<div class="field" title="${escape(field.detail)}"><label for="category-${escape(category.id)}-${field.key}">${escape(field.goods ? inGoods(field.label, state.goodsUnit) : field.label)}</label><span><input type="number" min="0" step="any" id="category-${escape(category.id)}-${field.key}" data-category-field="${field.key}" value="${value.value ?? ''}"${field.optional ? ' placeholder="they keep"' : ''}> <span class="muted">${escape(shownUnit(field))}</span></span><span class="basis ${value.basis ?? ''}">${escape(basisLabel[value.basis] ?? value.basis ?? '')}</span></div>`;
             }).join('')}
             <label class="row small" title="Chilled and frozen goods: carried only by vehicle types ticked Refrigerated"><input type="checkbox" data-category-chilled ${category.chilled ? 'checked' : ''}> Needs refrigerated vehicles</label>
         </li>`).join('');
@@ -2450,7 +2471,7 @@ function renderCard() {
             ${roles[pin.role].fields.map((field) => {
                 const value = pin.fields[field.key] ?? {};
                 const placeholder = field.key === 'teuPerDay' ? (found?.activity ? 'from PortWatch' : `${number(state.portVolume ?? 100)} assumed`) : field.key === 'capacity' ? 'no limit' : field.key === 'makes' ? 'half as much again' : '';
-                return `<div class="field" title="${escape(field.detail)}"><label for="field-${field.key}">${escape(field.label)}</label><span><input type="number" min="0"${field.max ? ` max="${field.max}"` : ''} step="any" id="field-${field.key}" data-field="${field.key}" value="${value.value ?? ''}" placeholder="${escape(placeholder)}"> <span class="muted">${escape(field.unit)}</span></span><span class="basis ${value.basis ?? ''}">${escape(basisLabel[value.basis] ?? '')}</span></div><div class="detail help">${escape(field.detail)}</div>`;
+                return `<div class="field" title="${escape(field.detail)}"><label for="field-${field.key}">${escape(field.goods ? inGoods(field.label, state.goodsUnit) : field.label)}</label><span><input type="number" min="0"${field.max ? ` max="${field.max}"` : ''} step="any" id="field-${field.key}" data-field="${field.key}" value="${shownValue(field, value) ?? ''}" placeholder="${escape(placeholder)}"> <span class="muted">${escape(shownUnit(field))}</span></span><span class="basis ${value.basis ?? ''}">${escape(basisLabel[value.basis] ?? '')}</span></div><div class="detail help">${escape(field.detail)}</div>`;
             }).join('')}
             ${renderRecipe(pin)}
             ${renderMix(pin)}
@@ -2999,9 +3020,9 @@ async function build({ focus = false } = {}) {
     try {
         if (state.router) routeLinks(state.pins, state.links, state.router, state.lines);
         // The host accepts 2 MB of options: a large network's roads are left out, and its lanes drawn straight.
-        let network = networkSelection(state.pins, state.links, { catalogue: state.vehicles, categories: state.categories, holidays: state.holidays });
+        let network = networkSelection(state.pins, state.links, { catalogue: state.vehicles, categories: state.categories, holidays: state.holidays, unit: state.goodsUnit });
         const straight = JSON.stringify(network).length > maximumNetworkBytes;
-        if (straight) network = networkSelection(state.pins, state.links, { paths: false, catalogue: state.vehicles, categories: state.categories, holidays: state.holidays });
+        if (straight) network = networkSelection(state.pins, state.links, { paths: false, catalogue: state.vehicles, categories: state.categories, holidays: state.holidays, unit: state.goodsUnit });
         const answer = await call(api.runImport(importerId, {
             step: 'buildNetwork', ...(state.bbox ? { bbox: state.bbox } : {}), network,
             settings: { portTeuPerDay: state.portVolume, arrivals: $('#arrivalsSelect').value, historyFrom: $('#historyFromInput').value || null, ...conversion(), operator: null, standbyPorts: [...state.standby], timeFactor: timeFactor() }
@@ -3209,7 +3230,7 @@ function sessionState() {
         version: 2, place: state.place ? { display_name: state.place.display_name, boundingbox: state.place.boundingbox } : null,
         margin: String(marginKilometres()), bbox: state.bbox, roadLevel: state.roadLevel, sample: Boolean(state.sample), portVolume: state.portVolume,
         // Links without their legs, which are routed again when the session is restored (from the same roads, the same legs).
-        holidays: state.holidays, currency: state.currency, extract: state.extract, extractStored: state.extractFile?.stored ?? null, pins: state.pins, links: state.links.map(({ id, from, to, basis, mode, vehicles, time, backup, share }) => ({ id, from, to, basis, ...(mode && mode !== 'road' ? { mode } : {}), ...(vehicles ? { vehicles } : {}), ...(time ? { time } : {}), ...(backup ? { backup: true } : {}), ...(Number(share) > 0 ? { share: Number(share) } : {}) })), vehicles: state.vehicles, categories: state.categories,
+        holidays: state.holidays, currency: state.currency, goodsUnit: state.goodsUnit, extract: state.extract, extractStored: state.extractFile?.stored ?? null, pins: state.pins, links: state.links.map(({ id, from, to, basis, mode, vehicles, time, backup, share }) => ({ id, from, to, basis, ...(mode && mode !== 'road' ? { mode } : {}), ...(vehicles ? { vehicles } : {}), ...(time ? { time } : {}), ...(backup ? { backup: true } : {}), ...(Number(share) > 0 ? { share: Number(share) } : {}) })), vehicles: state.vehicles, categories: state.categories,
         useCalibration: Boolean(state.useCalibration),
         dismissed: [...state.dismissed], suggestions: Object.keys(state.suggestions), available: [...state.available], listRole: state.listRole,
         built: state.built, keepInStep: $('#keepInStep').checked,
@@ -3313,6 +3334,7 @@ async function restoreSession() {
         state.holidays = Array.isArray(saved.holidays) ? saved.holidays : [];
         renderHolidays();
         state.currency = cleanCurrency(saved.currency);
+        state.goodsUnit = saved.goodsUnit === 'TEU' ? 'TEU' : 'pallets';
         renderMoney();
         state.useCalibration = Boolean(saved.useCalibration);
         renderVehicles();
@@ -3617,7 +3639,7 @@ function renderSiteHint() {
 // The model of the network with these candidates open, built in the host (not shown in the canvas).
 async function importVariant(open) {
     if (state.router) routeLinks(state.pins, state.links, state.router, state.lines);
-    const choose = (paths) => networkSelection(state.pins, state.links, { paths, catalogue: state.vehicles, categories: state.categories, open, holidays: state.holidays });
+    const choose = (paths) => networkSelection(state.pins, state.links, { paths, catalogue: state.vehicles, categories: state.categories, open, holidays: state.holidays, unit: state.goodsUnit });
     let network = choose(true);
     if (JSON.stringify(network).length > maximumNetworkBytes) network = choose(false);
     const answer = await call(api.runImport(importerId, {
@@ -4350,11 +4372,11 @@ api?.onProgress?.((progress) => {
 
 // ---- the scenarios: what a run showed --------------------------------------------------------------------------------
 
-const summarySignals = ['arrived', 'queue', 'waitDays', 'stock', 'spaceUsed', 'backlog', 'delivered', 'ordered', 'lost', 'arriving', 'utilisation', 'transportCost', 'fleetCost', 'holdingCost', 'backlogCost', 'toMake', 'made', 'spoiled'];
+const summarySignals = ['arrived', 'queue', 'waitDays', 'handled', 'stock', 'spaceUsed', 'backlog', 'delivered', 'ordered', 'lost', 'arriving', 'utilisation', 'transportCost', 'fleetCost', 'holdingCost', 'backlogCost', 'toMake', 'made', 'spoiled'];
 
 // What the run showed, from the day the scenario starts to the end of the run, kept small enough to save with the
 // session: the share of demand met, the sales lost (in goods and in money) and the costs, how long an order waited, per
-// store how long it ran out and what it lost, per port the longest anchorage wait,
+// store how long it ran out and what it lost, per port the longest anchorage wait and time in the yard,
 // per lane what it carried and how busy its trucks were, per warehouse the lowest stock and per town the highest
 // backlog, each against the baseline; and for the map, what every lane carried while the scenario lasted.
 function summariseRun(answer, id, run, start, duration) {
@@ -4483,10 +4505,20 @@ function summariseRun(answer, id, run, start, duration) {
             name, waiting: { baseline: extreme(baseline[name]?.toMake, (value, best) => value > best)[1], scenario: extreme(scenario[name]?.toMake, (value, best) => value > best)[1] },
             made: both((series) => grew(series[name]?.made))
         })) } : {}),
-        ports: view().ports.filter((port) => !port.supplier).map((port) => ({
-            name: port.name, lost: grew(baseline[port.name]?.arrived) - grew(scenario[port.name]?.arrived),
-            wait: { baseline: extreme(baseline[port.name]?.waitDays, (value, best) => value > best)[1], scenario: extreme(scenario[port.name]?.waitDays, (value, best) => value > best)[1] }
-        })),
+        ports: view().ports.filter((port) => !port.supplier).map((port) => {
+            const yard = { baseline: yardLine(baseline[port.name], start - day), scenario: yardLine(scenario[port.name], start - day) };
+            const peak = yard.scenario?.length ? yard.scenario.reduce((best, point) => (point[1] > best[1] ? point : best)) : null;
+            return {
+                name: port.name, lost: grew(baseline[port.name]?.arrived) - grew(scenario[port.name]?.arrived),
+                wait: { baseline: extreme(baseline[port.name]?.waitDays, (value, best) => value > best)[1], scenario: extreme(scenario[port.name]?.waitDays, (value, best) => value > best)[1] },
+                // How long a box waited in its yard, day by day: the longest since the scenario began, in each branch,
+                // the normal (the baseline's first day) and the day of the longest.
+                ...(peak ? { yard: {
+                    baseline: Math.max(...yard.baseline.map((point) => point[1])), scenario: peak[1], normal: yard.baseline[0][1], day: peak[0] / day,
+                    scenPts: sampleSpark(yard.scenario, start), basePts: sampleSpark(yard.baseline, start)
+                } } : {})
+            };
+        }),
         // The lanes the scenario changed (or whose warehouses it reaches), else the busiest.
         lanes: (run.lanes.length ? run.lanes : [...laneNames].sort((a, b) => mean(scenario[b]?.utilisation) - mean(scenario[a]?.utilisation)).slice(0, 6)).map((name) => ({
             name, carried: { baseline: mean(baseline[name]?.arriving), scenario: mean(scenario[name]?.arriving) },
@@ -4522,10 +4554,14 @@ function keepRun(result) {
     const next = (state.runs.at(-1)?.number ?? 0) + 1;
     const stores = (result.stores ?? []).map((item) => ({ name: item.name, out: Math.max(0, item.emptyDays.scenario - item.emptyDays.baseline), lost: item.lost?.scenario ?? 0, lostValue: item.lostValue?.scenario ?? 0 }));
     const byCategory = (result.byCategory ?? []).map((item) => ({ name: item.name, storesOut: item.storesOut, lost: item.lost.scenario }));
+    // The longest a box waited in a port's yard, where the network has a port.
+    const yards = (result.ports ?? []).filter((port) => port.yard).map((port) => port.yard.scenario);
     result.run = next;
     state.runs.push({
         number: next, at: Date.now(), builtAt: state.built?.builtAt ?? null, describe: result.describe, headline: scenarioHeadline(result),
-        start: result.start, totals: result.totals, stores, ...(byCategory.length ? { byCategory } : {})
+        start: result.start, totals: result.totals, stores, ...(byCategory.length ? { byCategory } : {}), ...(yards.length ? { yard: Math.max(...yards) } : {}),
+        // The fleets its build gave each link, so a run on another build can be compared like with like.
+        fleets: fleetsOfBuild(state.built?.lanes)
     });
     state.runs = state.runs.slice(-runsKept);
     // A new run is set beside the one before it, unless the user chose to compare with none.
@@ -4567,6 +4603,7 @@ function renderComparison(result) {
             ...(latest.byCategory ?? []).filter((item) => other.byCategory?.some((each) => each.name === item.name))
                 .map((item) => [`Sales lost, ${escape(item.name)} (${goods()})`, (run) => run.byCategory.find((each) => each.name === item.name)?.lost ?? 0, (value) => number(value, 1), false, 0.05])
         ] : []),
+        ...(latest.yard !== undefined && other.yard !== undefined ? [['Longest in a port\'s yard (hours)', (run) => run.yard, (value) => number(value, 1), false, 0.05]] : []),
         ...(latest.totals.wait && other.totals.wait ? [['Days an order waited', (run) => run.totals.wait.scenario, (value) => number(value, 2), false, 0.01]] : []),
         ['Running cost', (run) => runningCost(run.totals).scenario, (value) => number(value), false, 0.5]
     ];
@@ -4581,10 +4618,31 @@ function renderComparison(result) {
     const network = latest.builtAt && other.builtAt && latest.builtAt !== other.builtAt
         ? 'on the network as it is now and as it was built then' : 'on the same build of the network';
     const sameStart = latest.start === other.start ? '' : ` Run ${other.number} counts from day ${number(other.start)}, this one from day ${number(latest.start)}.`;
+    // Two builds may have sized their fleets differently (each sizes what the user left to it from its own flows): said,
+    // with a way to give this network the other run's fleets, so a shortage of a share is of the same fleet in both.
+    const fleets = fleetDifference(latest.fleets, other.fleets);
+    const fleetNote = fleets?.links.length ? `<div class="notice warning fleetsDiffer">The two builds have different fleets on ${fleets.links.length} link${fleets.links.length === 1 ? '' : 's'}: ${vehicleCount(fleets.now)} vehicles in all in run ${latest.number}, ${vehicleCount(fleets.then)} in run ${other.number}. Each build sizes the fleets you left to it from its own flows, so the same shortage is a share of a different fleet. To compare like with like, give this network run ${other.number}'s fleets, build and run again.
+            <div class="buttons"><button type="button" id="useFleetsButton" data-run="${other.number}">Give this network run ${other.number}'s fleets</button></div></div>` : '';
     return `<div class="comparison">${choose}
-        <p class="small muted">Run ${other.number}, ${network}: ${escape(other.describe)}${sameStart}</p>
+        <p class="small muted">Run ${other.number}, ${network}: ${escape(other.describe)}${sameStart}</p>${fleetNote}
         <table class="business"><thead><tr><th></th><th class="number">Run ${latest.number}</th><th class="number">Run ${other.number}</th><th class="number">difference</th></tr></thead><tbody>${body}</tbody></table>
     </div>`;
+}
+
+// Gives the network another run's fleets, link by link, as if each count were typed on its link's card: one step to undo.
+function useFleetsOf(number) {
+    const run = state.runs.find((item) => item.number === number);
+    const nameOf = (id) => state.pins.find((pin) => pin.id === id)?.name;
+    const given = fleetsToGive(run?.fleets, state.links, nameOf, new Set(state.vehicles.map((type) => type.id)), typesPerLink);
+    if (!given.length) { refuse(`Run ${number} kept no fleets for the links on the map now.`); return; }
+    checkpoint(`giving the network run ${number}'s fleets`);
+    for (const { link, vehicles } of given) {
+        link.vehicles = vehicles;
+        keepLink(link);
+    }
+    $('#selectionCard').dataset.for = '';
+    networkChanged();
+    $('#scenarioStatus').innerHTML = notice('ok', `${given.length} link${given.length === 1 ? '' : 's'} given run ${number}'s fleets, as yours on their cards. Build and run again to compare like with like.`);
 }
 
 // Transport, fleet and holding costs together: what running the network cost, scenario and baseline.
@@ -4609,6 +4667,10 @@ function scenarioHeadline(result) {
         const fell = totals.fill.baseline - totals.fill.scenario;
         parts.push(fell > 0.0005 ? `${number(totals.fill.scenario * 100, 1)}% of demand was met, against ${number(totals.fill.baseline * 100, 1)}% in the baseline` : 'Demand was met as in the baseline');
         if (totals.wait && totals.wait.scenario - totals.wait.baseline > 0.01) parts.push(`orders waited ${number(totals.wait.scenario, 2)} days on average (${number(totals.wait.baseline, 2)})`);
+    }
+    // A port whose yard filled: how long a box waited there at the longest, against the baseline.
+    for (const port of result.ports ?? []) {
+        if (port.yard && port.yard.scenario - port.yard.baseline > Math.max(1, 0.05 * port.yard.baseline)) parts.push(`a box waited up to ${number(port.yard.scenario, 1)} hours in ${port.name}'s yard (${number(port.yard.baseline, 1)})`);
     }
     const cost = runningCost(totals);
     // Cheaper to run because less was carried is no saving: said, where sales were lost and costs fell.
@@ -4712,12 +4774,17 @@ function renderScenarioResult() {
     const categoriesTable = result.byCategory?.length ? `
         <table class="business" id="byCategory"><thead><tr><th>Category</th><th class="number" title="Stores that ran out of it for longer than in the baseline">stores out</th><th class="number" title="Sales of it lost, in ${goods()} (point at a figure for the baseline's)">lost</th><th class="number" title="What the sales lost were worth">value</th>${result.byCategory.some((item) => item.wasted) ? `<th class="number" title="Goods past their shelf life, in ${goods()}">wasted</th>` : ''}</tr></thead>
             <tbody>${result.byCategory.map((item) => `<tr><td>${escape(item.name)}</td><td class="number${item.storesOut ? ' worse' : ''}" title="${item.storesOut ? `The longest for ${number(item.longest, 1)} days` : 'None ran out of it'}">${number(item.storesOut)}</td><td${worse(item.lost.scenario, item.lost.baseline, { noise: 0.05 })} title="${number(item.lost.baseline, 1)} in the baseline">${number(item.lost.scenario, 1)}</td><td${worse(item.lostValue.scenario, item.lostValue.baseline)}>${number(item.lostValue.scenario)}</td>${result.byCategory.some((each) => each.wasted) ? (item.wasted ? `<td${worse(item.wasted.scenario, item.wasted.baseline, { noise: 0.05 })}>${number(item.wasted.scenario, 1)}</td>` : '<td class="number muted">keeps</td>') : ''}</tr>`).join('')}</tbody></table>` : '';
+    // How long a box waited in each port's yard: the longest since the scenario began, against the baseline, with its line.
+    const yardPorts = (result.ports ?? []).filter((port) => port.yard);
+    const yardTable = yardPorts.length ? `
+        <table class="business" id="yardResult"><thead><tr><th>Port</th><th class="number" title="The longest a box waited in its yard, in hours, a day at a time since the scenario began: the yard's stock over what left it that day">longest in the yard (h)</th><th class="number">baseline</th><th class="number" title="The yard in a normal week, as built: its time in the yard">normal</th><th class="number">day</th></tr></thead>
+            <tbody>${yardPorts.map((port) => `<tr><td><div class="nameWithSpark"><span>${escape(port.name)}</span>${drawSpark(port.yard.scenPts, port.yard.basePts, { stroke: 'var(--danger)' })}</div></td><td${worse(port.yard.scenario, port.yard.baseline, { noise: 0.5 })}>${number(port.yard.scenario, 1)}</td><td class="number">${number(port.yard.baseline, 1)}</td><td class="number">${number(port.yard.normal, 1)}</td><td class="number">${number(port.yard.day, 1)}</td></tr>`).join('')}</tbody></table>` : '';
     const detailsWereOpen = $('#scenarioResult details.resultDetails')?.open ?? false;
     $('#scenarioResult').innerHTML = `
         <p class="small">${escape(describe)}</p>
         ${result.totals ? `<p class="headline">${escape(scenarioHeadline(result))}</p>` : ''}
         ${result.clamped?.length ? notice('warning', `Some of the values this scenario supplied lie outside what the model allows, and were held to its limits, so the run differs from what was asked: ${result.clamped.join('; ')}.`) : ''}
-        ${totals}${result.totals ? costPanel('result') : ''}${storesTable}${categoriesTable}${renderComparison(result)}
+        ${totals}${result.totals ? costPanel('result') : ''}${yardTable}${storesTable}${categoriesTable}${renderComparison(result)}
         <details class="resultDetails"${detailsWereOpen ? ' open' : ''}><summary>Details: waits, ports, lanes and stock</summary>
         ${detailTotals}${suppliersTable}${ports}${waits}${lanes}
         <table><thead><tr><th>Warehouse</th><th class="number">Lowest stock</th><th class="number">baseline</th><th class="number">day</th>${spaceShown ? '<th class="number" title="Its stock at its fullest, as a share of its storage capacity: above 100%, goods ordered before demand fell arrived with no room for them">fullest</th>' : ''}</tr></thead>
@@ -4729,6 +4796,7 @@ function renderScenarioResult() {
         </details>
         <p class="muted small">Sales lost and goods wasted are in ${goods()}; costs and values are in ${escape(moneyIn(state.currency))}, counted from the day the scenario starts.${result.assumedValue ? ' Sales lost are priced at a value of a pallet that is assumed, a placeholder: give each store, or each category, your own.' : ''} The forked run is in the canvas beside the baseline; Show in Konjugate brings it forward.</p>`;
     wireCostPanel($('#scenarioResult'));
+    $('#useFleetsButton')?.addEventListener('click', (event) => useFleetsOf(Number(event.currentTarget.dataset.run)));
     $('#compareSelect')?.addEventListener('change', () => {
         state.compareWith = $('#compareSelect').value ? Number($('#compareSelect').value) : null;
         renderScenarioResult();

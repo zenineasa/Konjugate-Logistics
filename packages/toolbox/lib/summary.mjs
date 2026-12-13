@@ -117,3 +117,22 @@ export function runningCostWords(totals, { lostSales = false } = {}) {
 }
 
 export const differs = (now, then, noise, relative = 0.005) => Math.abs(now - then) > Math.max(noise, relative * Math.abs(then));
+
+// How long a box waits in a port's yard, a day at a time from `from` (seconds) to the end of the run, in hours, as a port
+// measures its dwell: the yard's mean stock over a day divided by what left it that day (what the berths handled into
+// it, less what it gained), by Little's law. `states` are a port's series ({ stock, handled }, each [[seconds, value]]).
+// [[seconds at the day's end, hours]], or null for a port whose run has no yard to read.
+export function yardLine(states, from = 0) {
+    const stock = states?.stock;
+    const handled = states?.handled;
+    if (!stock?.length || !handled?.length) return null;
+    const day = 86400;
+    const at = (series, time) => series.reduce((best, point) => (Math.abs(point[0] - time) < Math.abs(best[0] - time) ? point : best))[1];
+    const line = [];
+    for (let time = Math.max(from, stock[0][0]); time + day <= stock.at(-1)[0] + 1; time += day) {
+        const held = stock.filter((point) => point[0] >= time && point[0] <= time + day);
+        const left = (at(handled, time + day) - at(handled, time)) - (at(stock, time + day) - at(stock, time));
+        if (held.length && left > 1e-9) line.push([time + day, 24 * held.reduce((sum, point) => sum + point[1], 0) / held.length / left]);
+    }
+    return line.length ? line : null;
+}

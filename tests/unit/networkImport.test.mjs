@@ -8,7 +8,8 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import importRegion from '../../packages/toolbox/importers/region.mjs';
-import { createPin, linkId, networkProblems, networkSelection, pinFromCandidate, routeLinks, suggestLinks } from '../../packages/toolbox/lib/network.mjs';
+import { createPin, linkId, networkFromSites, networkProblems, networkSelection, pinFromCandidate, routeLinks, suggestLinks } from '../../packages/toolbox/lib/network.mjs';
+import { parseSites, writeSites } from '../../packages/toolbox/lib/sites.mjs';
 import { defaultCatalogue, setVehicleField } from '../../packages/toolbox/lib/vehicles.mjs';
 import { defaultSelection, discoverRegion } from '../../packages/toolbox/lib/discovery.mjs';
 import { buildRegionModel } from '../../packages/toolbox/lib/regionModel.mjs';
@@ -242,6 +243,67 @@ test('a port in a network of pallets counts each container as ten pallets', asyn
     const handed = result.data.provenance.find((entry) => entry.entity === 'River port' && entry.parameter === 'Containers handed inland');
     assert.deepEqual([handed.value, handed.unit, handed.basis], [120, 'pallets/day', 'user']);
     assert.match(handed.detail, /Each TEU counted as an assumed 10 pallets/);
+});
+
+test('a port\'s yard starts at its own time in the yard, 72 hours assumed until it is set, and the CSV keeps it', async () => {
+    const router = await windowRouter();
+    const build = async (fields) => {
+        const pins = placed().filter((pin) => pin.role !== 'supplier');
+        pins.unshift(createPin('port', { lat: -29.72, lon: -19.88 }, { name: 'River port', pins, fields: { teuPerDay: 12, ...fields } }));
+        const links = suggestLinks(pins, [], router);
+        routeLinks(pins, links, router);
+        const result = await importRegion({ files: roadsOnly(), helpers, options: { step: 'buildNetwork', network: networkSelection(pins, links, { catalogue: defaultCatalogue() }) } });
+        assert.equal(result.ok, true, JSON.stringify(result.report));
+        const yard = result.document.nodes.find((node) => node.name === 'River port').states.find((state) => state.symbol === 'stock').initialValue;
+        const said = result.data.provenance.find((entry) => entry.entity === 'River port' && entry.parameter === 'Time in the yard');
+        return { pins, links, yard, said };
+    };
+    // 12 TEU a day is 120 pallets a day: three days of them until the port's own figure is given.
+    const assumed = await build({});
+    close(assumed.yard, 360, 1e-9, 'the yard holds 72 hours of arrivals');
+    assert.deepEqual([assumed.said.value, assumed.said.unit, assumed.said.basis], [72, 'h', 'assumed']);
+    assert.match(assumed.said.detail, /Assumed, until you give what the port measures/);
+    // JNPA's import port dwell in March 2026 (the Logistics Data Bank): 22.7 hours.
+    const measured = await build({ yardHours: 22.7 });
+    close(measured.yard, 120 * 22.7 / 24, 1e-9, 'the yard holds 22.7 hours of arrivals');
+    assert.deepEqual([measured.said.value, measured.said.basis], [22.7, 'user']);
+    assert.match(measured.said.detail, /^Your figure/);
+    // Saved with the network and read back as the port's own.
+    const text = writeSites(measured.pins, measured.links);
+    assert.match(text, /^River port,port,-29\.72,-19\.88,12,,,,,,,,,,22\.7$/m);
+    const port = parseSites(text).sites.ports.find((site) => site.name === 'River port');
+    assert.deepEqual([port.yardHours, port.yardHoursBasis], [22.7, 'user']);
+    assert.equal(networkFromSites(parseSites(text).sites).pins.find((pin) => pin.name === 'River port').fields.yardHours.value, 22.7);
+    assert.match(parseSites('name,kind,latitude,longitude,yardHours\nDepot,warehouse,1,1,30\n').warnings[0], /only a port has a time in the yard/);
+});
+
+test('a network counted in TEU builds in TEU: a port\'s containers one each, the assumed figures said in TEU, the user\'s as given', async () => {
+    const router = await windowRouter();
+    const pins = placed().filter((pin) => pin.role !== 'supplier');
+    pins.unshift(createPin('port', { lat: -29.72, lon: -19.88 }, { name: 'River port', pins, fields: { teuPerDay: 12 } }));
+    const links = suggestLinks(pins, [], router);
+    routeLinks(pins, links, router);
+    const catalogue = defaultCatalogue();
+    // A trailer the user sized: 2 TEU, as given.
+    setVehicleField(catalogue.find((type) => type.id === 'mediumTruck'), 'capacity', '2');
+    const network = networkSelection(pins, links, { catalogue, unit: 'TEU' });
+    assert.equal(network.unit, 'TEU');
+    const sent = (id) => network.vehicles.find((type) => type.id === id).capacity;
+    assert.deepEqual([sent('heavyTruck'), sent('mediumTruck')], [3, 2], 'the assumed heavy truck is 30 pallets, 3 TEU; the user\'s 2 TEU as given');
+    // A store's assumed sales and value of a unit sold, in TEU; the dark store's own sales as given.
+    const store = network.selection.towns.find((entry) => entry.name === 'High street');
+    assert.deepEqual([store.teuPerDay, store.teuPerDayBasis, store.saleValue], [0.5, 'assumed', 10000]);
+    assert.equal(network.selection.towns.find((entry) => entry.name === 'Night hub').teuPerDay, 10);
+    const result = await importRegion({ files: roadsOnly(), helpers, options: { step: 'buildNetwork', network } });
+    assert.equal(result.ok, true, JSON.stringify(result.report));
+    assert.equal(result.data.unit, 'TEU');
+    const handed = result.data.provenance.find((entry) => entry.entity === 'River port' && entry.parameter === 'Containers handed inland');
+    assert.deepEqual([handed.value, handed.unit], [12, 'TEU/day'], 'a container counts one, not ten');
+    assert.doesNotMatch(handed.detail, /pallets/);
+    assert.ok(result.data.lanes.filter((lane) => lane.kind !== 'store').every((lane) => lane.truckCapacity === 3), 'the port\'s lanes on heavy trucks of 3 TEU');
+    // The same network in pallets is as it always was.
+    const inPallets = networkSelection(pins, links, { catalogue });
+    assert.deepEqual([inPallets.unit, inPallets.vehicles.find((type) => type.id === 'heavyTruck').capacity, inPallets.selection.towns.find((entry) => entry.name === 'High street').teuPerDay], ['pallets', 30, 5]);
 });
 
 test('a port adopted from a suggestion keeps its IMF PortWatch volume; one of the user\'s own takes theirs', async () => {

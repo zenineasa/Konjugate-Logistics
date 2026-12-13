@@ -217,10 +217,10 @@ test('the network saved as a CSV reads back as the same pins and links, with onl
     const pins = [supplier, warehouse, store, dark, area];
     const links = [[supplier, warehouse], [warehouse, store], [warehouse, dark], [warehouse, area]].map(([from, to]) => ({ id: linkId(from.id, to.id), from: from.id, to: to.id, basis: 'suggested' }));
     const text = writeSites(pins, links);
-    assert.equal(text.split('\n')[0], 'name,kind,latitude,longitude,teuPerDay,floorArea,population,capacity,cover,from,mix,leadDays,makes,recipe');
-    assert.match(text, /^"Mill, north",supplier,25\.1,55\.1,40,,,,,,,,,$/m);
-    assert.match(text, /^Shop,store,25\.3,55\.3,,,,,1\.5,"Depot ""A""",,,,$/m, 'the assumed demand is left out; the cover set is kept');
-    assert.match(text, /^"Depot ""A""",warehouse,25\.2,55\.2,,,,4000,,"Mill, north",,,,$/m, 'the capacity set is kept, the assumed cover is not');
+    assert.equal(text.split('\n')[0], 'name,kind,latitude,longitude,teuPerDay,floorArea,population,capacity,cover,from,mix,leadDays,makes,recipe,yardHours');
+    assert.match(text, /^"Mill, north",supplier,25\.1,55\.1,40,,,,,,,,,,$/m);
+    assert.match(text, /^Shop,store,25\.3,55\.3,,,,,1\.5,"Depot ""A""",,,,,$/m, 'the assumed demand is left out; the cover set is kept');
+    assert.match(text, /^"Depot ""A""",warehouse,25\.2,55\.2,,,,4000,,"Mill, north",,,,,$/m, 'the capacity set is kept, the assumed cover is not');
     const parsed = parseSites(text);
     assert.deepEqual(parsed.errors, []);
     const loaded = networkFromSites(parsed.sites);
@@ -266,9 +266,9 @@ test('a site\'s own mix of categories, a supplier\'s own lead times and the most
     const pins = [dairy, mill, warehouse, shop];
     const links = [[dairy, warehouse], [mill, warehouse], [warehouse, shop]].map(([from, to]) => ({ id: linkId(from.id, to.id), from: from.id, to: to.id, basis: 'user' }));
     const text = writeSites(pins, links, categories);
-    assert.match(text, /^Dairy,supplier,25\.1,55\.1,30,,,,,,"Ambient:0\|Chilled:25\|Frozen:0",Chilled:0\.5,45,$/m);
-    assert.match(text, /^Mill,supplier,25\.15,55\.15,,,,,,,,,,$/m, 'the usual shares are not written: they are the network\'s to give');
-    assert.match(text, /^Shop,store,25\.3,55\.3,,,,,,Depot,"Ambient:60\|Chilled:25\|Frozen:0",,,$/m);
+    assert.match(text, /^Dairy,supplier,25\.1,55\.1,30,,,,,,"Ambient:0\|Chilled:25\|Frozen:0",Chilled:0\.5,45,,$/m);
+    assert.match(text, /^Mill,supplier,25\.15,55\.15,,,,,,,,,,,$/m, 'the usual shares are not written: they are the network\'s to give');
+    assert.match(text, /^Shop,store,25\.3,55\.3,,,,,,Depot,"Ambient:60\|Chilled:25\|Frozen:0",,,,$/m);
     const parsed = parseSites(text);
     assert.deepEqual([parsed.errors, parsed.warnings], [[], []]);
     const loaded = networkFromSites(parsed.sites, [], categories);

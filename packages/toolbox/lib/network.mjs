@@ -22,30 +22,39 @@ import { categoriesForModel, categoriesProblem, hasMix, listed, mixForModel, mix
 import { holidayProblem, holidaysForModel } from './holidays.mjs';
 import { carriersFor, catalogueForModel, linkKind, linkVehicleProblem, vehicleProblem, vehiclesOf } from './vehicles.mjs';
 import { linkMode, modeLegProblem, modeProblem, modes } from './modes.mjs';
+import { assumedInGoods, goodsUnits, inGoods, palletsPerTeu } from './goods.mjs';
+export { assumedInGoods, goodsUnits, inGoods, palletsPerTeu };
 
 // The network counts goods in pallets: a site's figures, a vehicle's capacity and the model's stocks and flows. A port's
-// volume is in containers (TEU), counted as `palletsPerTeu` pallets each.
+// volume is in containers (TEU), counted as `palletsPerTeu` pallets each. Or it counts them in TEU, as a network of
+// containers does (a port, its freight stations and the trailers between them): then every figure is in TEU, a port's
+// containers count one each, and the figures the toolbox assumes are of the same goods, in TEU.
 export const unit = 'pallets';
 
 // `positive`: nothing (0) means the default, as an empty field does: a site with no room or no stock target sells nothing.
-const capacityField = (detail) => ({ key: 'capacity', label: 'Storage capacity', unit: 'pallets', value: null, positive: true, detail });
+const capacityField = (detail) => ({ key: 'capacity', label: 'Storage capacity', unit: 'pallets', goods: 'amount', value: null, positive: true, detail });
 const coverField = (value, detail) => ({ key: 'cover', label: 'Stock cover', unit: 'days', value, positive: true, detail });
 // What a store loses when its shelves are short, and what a sale is worth: the summary counts lost sales in pallets and
 // in money. 0 lost is a figure (everyone waits), so the field takes it; it is a share, so no more than 100.
 const lostField = (value, detail) => ({ key: 'lostSales', label: 'Sales lost when out', unit: '%', value, max: 100, detail });
-const saleValueField = () => ({ key: 'saleValue', label: 'Value of a pallet sold', unit: 'a pallet', value: 1000, positive: true, detail: 'What its sales bring in a pallet: the summary prices the sales it loses at this. The 1,000 it starts with is a placeholder in no currency, not an estimate: give your own, in the money your costs are in.' });
+const saleValueField = () => ({ key: 'saleValue', label: 'Value of a pallet sold', unit: 'a pallet', goods: 'per', value: 1000, positive: true, detail: 'What its sales bring in a pallet: the summary prices the sales it loses at this. The 1,000 it starts with is a placeholder in no currency, not an estimate: give your own, in the money your costs are in.' });
 
 export const roles = {
     supplier: {
         label: 'Supplier', kind: 'source',
         fields: [
-            { key: 'supply', label: 'Supplies', unit: 'pallets a day', value: 50, detail: 'What is ordered from it in a normal week. It makes what is ordered, each order taking its lead time.' },
-            { key: 'makes', label: 'Can make at most', unit: 'pallets a day', value: null, positive: true, detail: 'The most it starts a day; orders beyond that wait, and arrive late. Empty: half as much again as it supplies.' }
+            { key: 'supply', label: 'Supplies', unit: 'pallets a day', goods: 'amount', value: 50, detail: 'What is ordered from it in a normal week. It makes what is ordered, each order taking its lead time.' },
+            { key: 'makes', label: 'Can make at most', unit: 'pallets a day', goods: 'amount', value: null, positive: true, detail: 'The most it starts a day; orders beyond that wait, and arrive late. Empty: half as much again as it supplies.' }
         ]
     },
     port: {
         label: 'Port', kind: 'source',
-        fields: [{ key: 'teuPerDay', label: 'Handed inland', unit: 'TEU a day', value: null, detail: 'Empty: from IMF PortWatch when the port is matched, else the assumed volume a port. Each container counts as 10 pallets.' }]
+        fields: [
+            { key: 'teuPerDay', label: 'Handed inland', unit: 'TEU a day', value: null, detail: 'Empty: from IMF PortWatch when the port is matched, else the assumed volume a port. In a network counted in pallets each container counts as 10 of them; in one counted in TEU, as one.' },
+            // How full its yard is in a normal week, as the time a box spends there: what a port measures (in India, the
+            // Logistics Data Bank's import port dwell), and where a disruption's extra hours are counted from.
+            { key: 'yardHours', label: 'Time in the yard', unit: 'hours', value: 72, positive: true, detail: 'How long an import container waits in the yard in a normal week, from the berth to leaving by road or rail. The yard starts with that many hours of arrivals, so a disruption adds its hours to this. 72 until you give what the port measures.' }
+        ]
     },
     warehouse: {
         label: 'Warehouse', kind: 'warehouse',
@@ -53,7 +62,7 @@ export const roles = {
             { key: 'floorArea', label: 'Floor area', unit: 'm²', value: null, detail: 'Weights how much of a demand pin linked to several warehouses it serves. Empty: a typical warehouse.' },
             capacityField('The most it can hold. It never orders more than it has room for. Empty: no limit.'),
             coverField(3, 'The stock it aims to hold, in days of what it sends out, on top of what is on its way.'),
-            { key: 'holdingCost', label: 'Holding cost', unit: 'a pallet a day', value: 0.5, detail: 'What a pallet in stock costs a day (space, capital, insurance).' },
+            { key: 'holdingCost', label: 'Holding cost', unit: 'a pallet a day', goods: 'per', value: 0.5, detail: 'What a pallet in stock costs a day (space, capital, insurance).' },
             // Not in the model: added to the running cost when sites are compared, and what a candidate must earn back.
             { key: 'fixedCost', label: 'Fixed cost', unit: 'a month', value: null, positive: true, detail: 'Rent, staff and the rest of what it costs to have, whatever it handles. Counted when candidate sites are compared. Empty: nothing.' },
             { key: 'openingCost', label: 'Cost to open', unit: 'once', value: null, positive: true, detail: 'For a candidate: what opening it costs, once. Its payback is counted against this. Empty: nothing.' }
@@ -62,7 +71,7 @@ export const roles = {
     store: {
         label: 'Store', kind: 'demand',
         fields: [
-            { key: 'demand', label: 'Sells', unit: 'pallets a day', value: 5, detail: 'Sold from its own stock; of what it cannot sell for want of stock, some is lost and the rest waits for a delivery.' },
+            { key: 'demand', label: 'Sells', unit: 'pallets a day', goods: 'amount', value: 5, detail: 'Sold from its own stock; of what it cannot sell for want of stock, some is lost and the rest waits for a delivery.' },
             capacityField('Shelves and back room: the most it can hold. Empty: no limit.'),
             coverField(2, 'The stock it aims to hold, in days of sales, on top of what is on its way.'),
             lostField(80, 'Of the sales it cannot make for want of stock, the share its shoppers make elsewhere rather than wait for. 0: every shopper waits.'),
@@ -72,7 +81,7 @@ export const roles = {
     darkStore: {
         label: 'Dark store', kind: 'demand',
         fields: [
-            { key: 'demand', label: 'Delivers', unit: 'pallets a day', value: 3, detail: 'Sold from its own stock, as a store, until online orders and the last mile come.' },
+            { key: 'demand', label: 'Delivers', unit: 'pallets a day', goods: 'amount', value: 3, detail: 'Sold from its own stock, as a store, until online orders and the last mile come.' },
             capacityField('The most it can hold. Empty: no limit.'),
             coverField(1, 'The stock it aims to hold, in days of orders, on top of what is on its way.'),
             lostField(50, 'Of the orders it cannot fill for want of stock, the share cancelled rather than delivered late. 0: every order waits.'),
@@ -82,7 +91,7 @@ export const roles = {
     customerArea: {
         label: 'Customer area', kind: 'demand',
         fields: [
-            { key: 'demand', label: 'Orders', unit: 'pallets a day', value: null, detail: 'Empty: a share of what the sources supply, by population. Delivered by a parcel or courier service, with no stock or vehicles of its own.' },
+            { key: 'demand', label: 'Orders', unit: 'pallets a day', goods: 'amount', value: null, detail: 'Empty: a share of what the sources supply, by population. Delivered by a parcel or courier service, with no stock or vehicles of its own.' },
             { key: 'population', label: 'Population', unit: 'people', value: 20000, detail: 'Weights its share when it has no orders of its own.' }
         ]
     },
@@ -91,13 +100,13 @@ export const roles = {
     maker: {
         label: 'Maker', kind: 'maker',
         fields: [
-            { key: 'supply', label: 'Makes', unit: 'pallets a day', value: 50, detail: 'What it makes in a normal week. It makes what is ordered, each order taking its making time, as far as what it uses allows.' },
-            { key: 'perUnit', label: 'Uses', unit: 'pallets for each pallet made', value: 1, positive: true, detail: 'How much of what it uses goes into each pallet of what it makes: 0.8 pallets of flour to a pallet of bread, say.' },
-            { key: 'makes', label: 'Can make at most', unit: 'pallets a day', value: null, positive: true, detail: 'The most it starts a day; orders beyond that wait, and arrive late. Empty: half as much again as it makes.' },
+            { key: 'supply', label: 'Makes', unit: 'pallets a day', goods: 'amount', value: 50, detail: 'What it makes in a normal week. It makes what is ordered, each order taking its making time, as far as what it uses allows.' },
+            { key: 'perUnit', label: 'Uses', unit: 'pallets for each pallet made', goods: 'ratio', value: 1, positive: true, detail: 'How much of what it uses goes into each pallet of what it makes: 0.8 pallets of flour to a pallet of bread, say.' },
+            { key: 'makes', label: 'Can make at most', unit: 'pallets a day', goods: 'amount', value: null, positive: true, detail: 'The most it starts a day; orders beyond that wait, and arrive late. Empty: half as much again as it makes.' },
             { key: 'makingDays', label: 'Making time', unit: 'days', value: 0.5, positive: true, detail: 'From an order reaching it to the goods standing ready to load.' },
             capacityField('Its store of what it uses: the most it can hold. Empty: no limit.'),
             coverField(7, 'The store of what it uses it aims to hold, in days of use, on top of what is on its way: a bakery\'s week or two of flour in its silos.'),
-            { key: 'holdingCost', label: 'Holding cost', unit: 'a pallet a day', value: 0.5, detail: 'What a pallet in its store costs a day.' }
+            { key: 'holdingCost', label: 'Holding cost', unit: 'a pallet a day', goods: 'per', value: 0.5, detail: 'What a pallet in its store costs a day.' }
         ]
     }
 };
@@ -386,7 +395,7 @@ export const defaultRecipe = (categories) => (categories?.length >= 2 ? { makes:
 // so the importer reads its sourced data again), the links with their legs and vehicles, and the vehicle catalogue.
 // `paths: false` leaves the supply links' roads out, when they would be more than the host accepts in one request: the
 // lanes are then drawn straight. With no `catalogue`, links carry no vehicles and the model runs on two truck sizes.
-export function networkSelection(allPins, allLinks, { paths = true, catalogue = null, categories = null, open = [], holidays = null } = {}) {
+export function networkSelection(allPins, allLinks, { paths = true, catalogue = null, categories = null, open = [], holidays = null, unit: goodsUnit = unit } = {}) {
     // Candidates are left out, and their links with them, but those opened for a comparison (`open`, by pin id).
     const { pins, links } = openNetwork(allPins, allLinks, open);
     const selection = { ports: [], zones: [], towns: [] };
@@ -398,8 +407,13 @@ export function networkSelection(allPins, allLinks, { paths = true, catalogue = 
     const sourceId = (pin) => (pin.role === 'maker' ? madeId(pin) : siteId(pin));
     for (const pin of pins) {
         const entry = { id: siteId(pin), pin: pin.id, role: pin.role, name: pin.name, lat: pin.lat, lon: pin.lon };
+        // A pin's figure, an assumed one in the network's unit.
+        const inUnit = (key) => {
+            const given = pin.fields?.[key];
+            return given?.basis === 'assumed' ? { ...given, value: assumedInGoods(roles[pin.role].fields.find((item) => item.key === key), given.value, goodsUnit) } : given;
+        };
         if (pin.role === 'maker') {
-            const field = (key) => pin.fields?.[key];
+            const field = inUnit;
             const recipe = pin.recipe ?? {};
             const named = (id) => categories?.find((category) => category.id === id)?.name ?? '';
             const makes = Number(field('supply')?.value) > 0 ? Number(field('supply').value) : 0;
@@ -418,7 +432,7 @@ export function networkSelection(allPins, allLinks, { paths = true, catalogue = 
             });
             continue;
         }
-        const field = (key) => pin.fields?.[key];
+        const field = inUnit;
         // A figure set, with where it came from: `name` and `nameBasis` on the entry.
         const carry = (key, name) => { if (field(key)?.value > 0) Object.assign(entry, { [name]: field(key).value, [`${name}Basis`]: field(key).basis }); };
         if (pin.role === 'supplier') {
@@ -429,7 +443,10 @@ export function networkSelection(allPins, allLinks, { paths = true, catalogue = 
         Object.assign(entry, hoursForModel(pin));
         // Its own mix of categories, and a supplier's own lead times: nothing when it takes the usual.
         if (categories && hasMix(pin.role)) Object.assign(entry, mixForModel(pin, categories));
-        if (pin.role === 'port') carry('teuPerDay', 'teuPerDay');
+        if (pin.role === 'port') {
+            carry('teuPerDay', 'teuPerDay');
+            carry('yardHours', 'yardHours');
+        }
         if (pin.role === 'warehouse') {
             if (field('floorArea')?.value > 0) Object.assign(entry, { floorAreaSquareMetres: field('floorArea').value, floorAreaBasis: field('floorArea').basis });
             carry('holdingCost', 'holdingCost');
@@ -477,7 +494,7 @@ export function networkSelection(allPins, allLinks, { paths = true, catalogue = 
                 ...(link.backup ? { backup: true } : Number(link.share) > 0 ? { share: Math.min(1, Number(link.share) / 100) } : {})
             }))
         },
-        ...(catalogue ? { vehicles: catalogueForModel(catalogue), unit } : {}),
+        ...(catalogue ? { vehicles: catalogueForModel(catalogue, goodsUnit), unit: goodsUnit } : {}),
         ...(catalogue && categories ? { categories: categoriesForModel(categories) } : {}),
         ...(holidays?.length ? { holidays: holidaysForModel(holidays) } : {})
     };
@@ -518,6 +535,7 @@ export function networkFromSites(sites, pins = [], categories = []) {
         if (site.capacity > 0) fields.capacity = site.capacity;
         if (site.coverDays > 0) fields.cover = site.coverDays;
         if (site.makes > 0) fields.makes = site.makes;
+        if (role === 'port' && site.yardHours > 0) fields.yardHours = site.yardHours;
         const pin = createPin(role, site, { name: site.name, pins: [...pins, ...added.map((item) => item.pin)], fields, source: 'your sites' });
         // A mix names the categories the site carries: one it leaves out, it does not carry.
         const mix = byCategory(site, site.mix);

@@ -10,7 +10,7 @@
 // serve: [{ zone, town, leg }] }, by site id, a leg the window already routed or null to route it here), and
 // otherwise from gravity: each town from its nearest few zones, each zone from its nearest few ports.
 //
-// A network with a vehicle catalogue (`options.vehicles`, as every network placed in the window has) counts pallets,
+// A network with a vehicle catalogue (`options.vehicles`, as every network placed in the window has) counts pallets (or TEU, when it says so),
 // and each of its links runs on the vehicle types it names ({ type, fleet } on the link): every lane's two sizes are
 // two types from the catalogue, each type one set of shared parameters for every lane it runs on. Its stores and dark
 // stores hold stock: each is a Warehouse node (its stock room, "<name> stock") restocked by road from its warehouses,
@@ -47,6 +47,10 @@ export const regionModelDefaults = {
     historyFrom: null,
     // Berth capacity as a multiple of the port's arrivals.
     berthHeadroom: 1.5,
+    // How long an import container waits in a port's yard in a normal week, until the port's own figure is given: the
+    // yard starts with this many hours of arrivals. Three days, assumed; a port measures its own (JNPA's was 22.7 hours
+    // in March 2026, by the Logistics Data Bank).
+    yardHours: 72,
     // Hours added to every road trip for gate and yard handling.
     gateHours: 2,
     // A zone orders from at most this many ports, preferring nearer ones.
@@ -172,10 +176,11 @@ function buildScope({ builder, selection, route, links = null, settings, scope =
     const catalogue = links && settings.vehicles?.length ? settings.vehicles : null;
     const unit = settings.unit === 'pallets' ? 'pallets' : 'TEU';
     const perTeu = unit === 'pallets' ? settings.palletsPerTeu : 1;
-    if (unit === 'pallets') {
-        // A cost per pallet, a stock in pallets; and with vehicle types, vehicles where the templates say trucks.
-        builder.unitNames = { 'cost/TEU': 'cost/pallet', TEU: 'pallets', ...(catalogue ? { truck: 'vehicle', trucks: 'vehicles' } : {}) };
-        builder.nameNames = { 'TEU-day': 'pallet-day', TEU: 'pallets', ...(catalogue ? { trucks: 'vehicles', truck: 'vehicle', Truck: 'Vehicle' } : {}) };
+    if (unit === 'pallets' || catalogue) {
+        // A cost per pallet, a stock in pallets; and with vehicle types (in pallets or in TEU), vehicles where the
+        // templates say trucks.
+        builder.unitNames = { ...(unit === 'pallets' ? { 'cost/TEU': 'cost/pallet', TEU: 'pallets' } : {}), ...(catalogue ? { truck: 'vehicle', trucks: 'vehicles' } : {}) };
+        builder.nameNames = { ...(unit === 'pallets' ? { 'TEU-day': 'pallet-day', TEU: 'pallets' } : {}), ...(catalogue ? { trucks: 'vehicles', truck: 'vehicle', Truck: 'Vehicle' } : {}) };
     }
     // A fleet operator, the user's own or a synthetic one: its truck sizes and costs become the region's, and its
     // contracted lanes run on its trucks. Not with vehicle types of the network's own.
@@ -649,10 +654,16 @@ function buildScope({ builder, selection, route, links = null, settings, scope =
         if (room && berthCapacity > arrivals * settings.berthHeadroom) {
             note(port.name, 'Berth capacity', berthCapacity, `${unit}/day`, 'sourced', `Its own arrivals and the room the real port has shown: its busiest week in IMF PortWatch's ${room.days} days handled ${number(room.busiest)} ${unit}/day, ${number(room.units)} more than its trade in the period modelled. Cargo diverted to it competes for that room; other shippers' diverted cargo is not modelled and would take some of it.`);
         } else note(port.name, 'Berth capacity', berthCapacity, `${unit}/day`, 'assumed', `${settings.berthHeadroom} times its arrivals.`);
+        // Its yard in a normal week: the port's own time in the yard, else the assumed one. What a disruption adds to the
+        // time a box waits there is counted from this, so it is said with its basis.
+        const ownYard = Number(port.yardHours) > 0;
+        const yardHours = ownYard ? Number(port.yardHours) : settings.yardHours;
+        note(port.name, 'Time in the yard', yardHours, 'h', ownYard ? (port.yardHoursBasis ?? 'user') : 'assumed',
+            `${ownYard && port.yardHoursBasis !== 'assumed' ? 'Your figure' : 'Assumed, until you give what the port measures'}: how long an import container waits in the yard in a normal week. The yard starts with ${number(yardHours, 1)} hours of arrivals, ${number(arrivals * yardHours / 24)} ${unit}.`);
         portNodes.set(port.id, place('port', portName, {
             name: portName, position: position(port),
             // The wait counts at least a TEU a day of berths, as the template does, so a port with none is not 0/0.
-            initialValues: { queue: arrivals * berthingDays, stock: arrivals * 3, waitDays: arrivals * berthingDays / Math.max(berthCapacity, 1) },
+            initialValues: { queue: arrivals * berthingDays, stock: arrivals * yardHours / 24, waitDays: arrivals * berthingDays / Math.max(berthCapacity, 1) },
             shared: { vesselArrivals: arrivals, berthCapacity, outageCapacity: berthCapacity }
         }));
         const indexed = parameterIndex.findLast((entry) => entry.entity === portName && entry.key === 'vesselArrivals');
@@ -1139,7 +1150,7 @@ function buildScope({ builder, selection, route, links = null, settings, scope =
             const categoryValue = Number(scope?.category.saleValue) > 0 ? Number(scope.category.saleValue) : null;
             const ownValue = categoryValue !== null || (Number(town.saleValue) > 0 && town.saleValueBasis !== 'assumed');
             const saleValue = categoryValue ?? (ownValue ? Number(town.saleValue) : settings.saleValue);
-            if (categoryValue !== null) note(town.name, 'Value of a pallet sold', categoryValue, `cost/${unit === 'pallets' ? 'pallet' : unit}`, scope.category.basis?.saleValue === 'user' ? 'user' : 'assumed', `The value of a pallet of ${scope.category.name}, at every store. The sales it loses are priced at this.`);
+            if (categoryValue !== null) note(town.name, `Value of a ${unit === 'pallets' ? 'pallet' : 'TEU'} sold`, categoryValue, `cost/${unit === 'pallets' ? 'pallet' : unit}`, scope.category.basis?.saleValue === 'user' ? 'user' : 'assumed', `The value of a pallet of ${scope.category.name}, at every store. The sales it loses are priced at this.`);
             for (const [laneIndex, lane] of laneSpecs.entries()) {
                 const zone = lane.allocation.zone;
                 placeLane({

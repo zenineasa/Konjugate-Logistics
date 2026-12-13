@@ -160,7 +160,7 @@ export function explainCosts({ built, network = {}, result = null, compared = nu
         lostInputs.push(entry(site, copies[0].lostShare * 100, '%', lostNote?.basis ?? 'assumed', siteTarget(site, 'lostSales')));
         // One row a store when its categories share its value, else one a category.
         const priced = copies.map((item) => {
-            const ofCategory = item.category ? at(item.name, 'Value of a pallet sold') : null;
+            const ofCategory = item.category ? at(item.name, 'Value of a pallet sold') ?? at(item.name, 'Value of a TEU sold') : null;
             return { item, value: item.saleValue, basis: ofCategory ? ofCategory.basis : item.saleValueBasis, byCategory: Boolean(ofCategory) };
         });
         const same = priced.every((each) => each.value === priced[0].value && each.basis === priced[0].basis && each.byCategory === priced[0].byCategory);

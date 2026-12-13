@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cleanCurrency, differs, money, moneyIn, runningCostWords, sameSeries, shortDays, storesParts, unchangedText } from '../../packages/toolbox/lib/summary.mjs';
+import { cleanCurrency, differs, money, moneyIn, runningCostWords, sameSeries, shortDays, storesParts, unchangedText, yardLine } from '../../packages/toolbox/lib/summary.mjs';
 
 const day = 86400;
 
@@ -91,4 +91,24 @@ test('the headline\'s running costs say the parts that moved, not "as in the bas
     // Down, sales lost: from carrying less; two parts moved.
     const less = { transport: { baseline: 1000, scenario: 700 }, fleet: { baseline: 1000, scenario: 1000 }, holding: { baseline: 200, scenario: 100 } };
     assert.equal(runningCostWords(less, { lostSales: true }), 'running costs down 400 (18%) against the baseline, as less was carried, transport down 30% and holding stock down 50%');
+});
+
+test('the time a box waits in a port\'s yard is read a day at a time, as a port measures its dwell', () => {
+    // Hourly samples over four days: the berths hand 240 a day into the yard.
+    const hours = Array.from({ length: 4 * 24 + 1 }, (_, index) => index * 3600);
+    const handled = hours.map((time) => [time, 240 * time / day]);
+    // A steady yard of 240: a day's worth, so a box waits 24 hours.
+    const steady = yardLine({ stock: hours.map((time) => [time, 240]), handled });
+    assert.equal(steady.length, 4);
+    assert.ok(steady.every(([, value]) => Math.abs(value - 24) < 1e-9));
+    // A yard that holds a day's worth for two days, then gains 120 a day: half of what arrives stays, so what leaves
+    // halves and a box waits more than twice as long, and longer each day.
+    const stock = hours.map((time) => [time, time <= 2 * day ? 240 : 240 + 120 * (time - 2 * day) / day]);
+    const filling = yardLine({ stock, handled });
+    assert.ok(Math.abs(filling[1][1] - 24) < 1e-9, 'the second day as normal');
+    assert.ok(filling[2][1] > 48 && filling[3][1] > filling[2][1], `the yard fills: ${filling.map(([, value]) => value.toFixed(1)).join(', ')} hours`);
+    // From a later time; and a run with no yard to read (a supplier, or a session from before) gives none.
+    assert.equal(yardLine({ stock: hours.map((time) => [time, 240]), handled }, 2 * day).length, 2);
+    assert.equal(yardLine({ stock: [[0, 1]] }), null);
+    assert.equal(yardLine(undefined), null);
 });
