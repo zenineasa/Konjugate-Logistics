@@ -125,6 +125,8 @@ function resolvePin(entry, known, kind) {
     if (Number(entry.saleValue) > 0) Object.assign(site, { saleValue: Number(entry.saleValue), saleValueBasis: entry.saleValueBasis === 'assumed' ? 'assumed' : 'user' });
     // A port's normal time in the yard, in hours.
     if (Number(entry.yardHours) > 0) Object.assign(site, { yardHours: Number(entry.yardHours), yardHoursBasis: entry.yardHoursBasis === 'assumed' ? 'assumed' : 'user' });
+    // And what a box waiting in its yard costs a day, in the network's unit.
+    if (Number(entry.yardCost) > 0) Object.assign(site, { yardCost: Number(entry.yardCost), yardCostBasis: 'user' });
     if (base && (entry.lat !== base.lat || entry.lon !== base.lon)) site.moved = true;
     return site;
 }

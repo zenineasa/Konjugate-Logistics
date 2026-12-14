@@ -60,18 +60,26 @@ const result = { start: 5, days: 85, describe: 'Warehouse 1 → Store 1 closed f
 test('every cost the results report has its rule, and the window labels its cost rows from the same list', () => {
     const { pins, links, vehicles, categories, built } = placed();
     const explained = explainCosts({ built, network: { pins, links, vehicles, categories }, result, sites: { rows: [{}] } });
-    assert.deepEqual(explained.costs.map((cost) => cost.key), reportedCosts.map((cost) => cost.key));
+    // (This network has no port: the yard's cost is listed only where one is.)
+    assert.deepEqual(explained.costs.map((cost) => cost.key), reportedCosts.map((cost) => cost.key).filter((key) => key !== 'yard'));
     for (const cost of explained.costs) assert.ok(cost.how.length > 60 && cost.label, `${cost.key} is explained`);
+    // With a port, its yard cost is explained, its input the figure given or none.
+    const withPort = (port) => explainCosts({ built: { ...built, ports: [...(built.ports ?? []), port] }, network: { pins, links, vehicles, categories }, result }).costs.find((cost) => cost.key === 'yard');
+    assert.ok(withPort({ name: 'Harbour', yardCost: 5 }).how.length > 60);
+    assert.deepEqual(withPort({ name: 'Harbour', yardCost: 5 }).inputs.map((input) => [input.name, input.value]), [['Harbour', 5]]);
+    assert.match(JSON.stringify(withPort({ name: 'Harbour' }).inputs), /None given: its yard costs nothing/);
+    assert.equal(withPort({ name: 'Mill', supplier: true }), undefined, 'a supplier is not a port');
     // The parts of the running cost in the headline, and every cost the summary sums from the model's states.
     const keys = new Set(explained.costs.map((cost) => cost.key));
-    for (const [key] of costParts) assert.ok(keys.has(key), key);
+    for (const [key] of costParts) assert.ok(keys.has(key) || (key === 'yard' && withPort({ name: 'Harbour' })), key);
     const signals = JSON.parse(/const summarySignals = (\[[^\]]+\])/.exec(toolboxSource)[1].replace(/'/g, '"'));
     const fromSignal = { transportCost: 'transport', fleetCost: 'fleet', holdingCost: 'holding', backlogCost: 'backlog' };
     for (const signal of signals.filter((name) => /Cost$/.test(name))) assert.ok(keys.has(fromSignal[signal]), `${signal} is summarised and explained`);
     // No cost row in a result is labelled by hand: each comes from reportedCosts, so a new one needs an explanation.
     const handLabelled = [...toolboxSource.matchAll(/totalsRow\(\s*(['`])([^'`]*)\1/g)].map((match) => match[2]).filter((label) => /cost|value/i.test(label));
     assert.deepEqual(handLabelled, []);
-    for (const key of ['transport', 'fleet', 'holding', 'running', 'lostValue', 'backlog']) assert.ok(new RegExp(`costLabel\\('${key}'\\)|\\['transport', 'fleet', 'holding'\\]`).test(toolboxSource), key);
+    // The rows of transport, fleet and holding (and the yard, when a port's is priced) are drawn from one list.
+    for (const key of ['transport', 'fleet', 'holding', 'yard', 'running', 'lostValue', 'backlog']) assert.ok(new RegExp(`costLabel\\('${key}'\\)|\\['transport', 'fleet', 'holding', \\.\\.\\.\\(result\\.totals\\.yard \\? \\['yard'\\] : \\[\\]\\)\\]\\.map\\(\\(key\\) => totalsRow\\(costLabel\\(key\\)`).test(toolboxSource), key);
     // The site comparison's columns are explained: cost a month, fixed and the cost to open.
     assert.match(toolboxSource, /cost a month<\/th>/);
     // Without a comparison and no candidate, its costs are not listed.

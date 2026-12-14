@@ -1264,6 +1264,24 @@ try {
         await page.waitForSelector('#scenarioResult #yardResult', { timeout: 120000 }).catch(fail);
         assert.match(await page.textContent('#yardResult tbody'), /normally 72\.0 h; the longest on day \d+/, await page.evaluate(() => document.querySelector('#yardResult').outerHTML.slice(0, 1500)));
         await fitsPanel('the time in a port\'s yard');
+        // The yard costs nothing yet: fewer vehicles ran, so running costs fell, and the headline says that is no saving.
+        assert.match(await page.textContent('#scenarioResult .headline'), /running costs down .*, while the boxes waiting longer in the yard cost nothing: give the port a yard cost to count them\.$/);
+        assert.equal(await page.locator('#scenarioResult .business td:text-is("Yard cost")').count(), 0);
+        // Given a yard cost on the port's card, the boxes in the yard are charged it, in the running cost.
+        await clickAt(await stateOf(() => window.logisticsToolboxState.pins.find((pin) => pin.role === 'port')));
+        await page.waitForSelector('#selectionCard:not([hidden]) #field-yardCost');
+        assert.equal(await page.evaluate(() => document.querySelector('#field-yardCost').nextElementSibling.textContent), 'a pallet a day');
+        await page.fill('#field-yardCost', '20');
+        await page.dispatchEvent('#field-yardCost', 'change');
+        await page.keyboard.press('Escape');
+        const yardPricedAt = await stateOf(() => window.logisticsToolboxState.built.builtAt);
+        await page.evaluate(() => document.querySelector('#buildButton').click());
+        await page.waitForFunction((at) => window.logisticsToolboxState.built?.builtAt > at && !window.logisticsToolboxState.busy, yardPricedAt, { timeout: 120000 }).catch(fail);
+        await page.click('#runScenarioButton');
+        await page.waitForFunction(() => [...document.querySelectorAll('#scenarioResult .business td')].some((cell) => cell.textContent === 'Yard cost') && !window.logisticsToolboxState.busy, null, { timeout: 120000 }).catch(fail);
+        assert.doesNotMatch(await page.textContent('#scenarioResult .headline'), /cost nothing/);
+        assert.match(await page.textContent('#scenarioResult .headline'), /the yard up \d+%/);
+        assert.ok(await stateOf(() => window.logisticsToolboxState.scenario.totals.yard.scenario > window.logisticsToolboxState.scenario.totals.yard.baseline));
         const ours = host.requests.splice(requestsBefore);
         assert.ok(ours.every((url) => /arcgis\.com\/.*Chokepoints/.test(url)), `only the chokepoints' traffic was fetched: ${ours.join(', ')}`);
         noErrors();

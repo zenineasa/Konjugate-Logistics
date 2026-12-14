@@ -16,6 +16,7 @@ export const reportedCosts = [
     { key: 'transport', label: 'Transport cost', in: 'totals' },
     { key: 'fleet', label: 'Fleet cost', in: 'totals' },
     { key: 'holding', label: 'Holding cost', in: 'totals' },
+    { key: 'yard', label: 'Yard cost', in: 'totals' },
     { key: 'running', label: 'Running cost', in: 'totals' },
     { key: 'lostValue', label: 'Value of sales lost', in: 'totals' },
     { key: 'backlog', label: 'Backlog cost', in: 'totals' },
@@ -33,7 +34,7 @@ export const notIncluded = [
     'What the goods cost to buy or make: the value of sales lost is what the sales would have brought, not a margin.',
     'Handling: loading, unloading and picking cost nothing beyond the time they take.',
     'Deliveries to a customer area: they stand for a parcel or courier service, with no vehicles and no cost.',
-    'Ports and suppliers: berths, anchorage and making cost nothing in the model.',
+    'Ports and suppliers: berths, anchorage and making cost nothing in the model; a port\'s yard costs only what you give it as its yard cost.',
     'Goods wasted past their shelf life: counted in pallets, not priced.',
     'Fixed costs and the cost to open a site: not in the model; counted only when candidate sites are compared.',
     'Anything after the run ends, or before the scenario starts: costs are counted from the scenario\'s first day to the run\'s last.'
@@ -192,13 +193,13 @@ export function explainCosts({ built, network = {}, result = null, compared = nu
     const pair = (key) => {
         const totals = result?.totals;
         if (!totals) return null;
-        if (key === 'running') return ['transport', 'fleet', 'holding'].reduce((sum, part) => ({ baseline: sum.baseline + (totals[part]?.baseline ?? 0), scenario: sum.scenario + (totals[part]?.scenario ?? 0) }), { baseline: 0, scenario: 0 });
+        if (key === 'running') return ['transport', 'fleet', 'holding', 'yard'].reduce((sum, part) => ({ baseline: sum.baseline + (totals[part]?.baseline ?? 0), scenario: sum.scenario + (totals[part]?.scenario ?? 0) }), { baseline: 0, scenario: 0 });
         return totals[key] ?? null;
     };
     const besideOf = (key) => {
         const totals = compared?.totals;
         if (!totals) return null;
-        if (key === 'running') return ['transport', 'fleet', 'holding'].reduce((sum, part) => sum + (totals[part]?.scenario ?? 0), 0);
+        if (key === 'running') return ['transport', 'fleet', 'holding', 'yard'].reduce((sum, part) => sum + (totals[part]?.scenario ?? 0), 0);
         return totals[key]?.scenario ?? null;
     };
     const figures = (key) => {
@@ -232,7 +233,15 @@ export function explainCosts({ built, network = {}, result = null, compared = nu
             inputs: holdingInputs
         },
         {
-            key: 'running', how: 'Running cost = transport cost + fleet cost + holding cost. It leaves out the value of sales lost and the backlog cost, which are shown on their own.',
+            key: 'yard', how: `Every ${unit} in a port's yard, unloaded and not yet gone by road or rail, is charged that port's yard cost for every day it is there. Yard cost = ${unit}s in the yard × days × yard cost a ${unit} a day. A port with no yard cost given costs nothing here.`,
+            inputs: (built.ports ?? []).filter((port) => !port.supplier).map((port) => {
+                const pin = pins.find((item) => item.role === 'port' && item.name === (port.site ?? port.name));
+                const target = pin ? { kind: 'site', id: pin.id, field: 'yardCost' } : null;
+                return port.yardCost > 0 ? entry(port.site ?? port.name, port.yardCost, `a ${unit} a day`, 'user', target) : entry(port.site ?? port.name, null, `a ${unit} a day`, 'none', target, 'None given: its yard costs nothing.');
+            })
+        },
+        {
+            key: 'running', how: 'Running cost = transport cost + fleet cost + holding cost + yard cost. It leaves out the value of sales lost and the backlog cost, which are shown on their own.',
             inputs: []
         },
         {
@@ -270,7 +279,8 @@ export function explainCosts({ built, network = {}, result = null, compared = nu
     const shownSites = Boolean(sites?.rows?.length) || warehouses.some(isCandidate);
     return {
         notes,
-        costs: costs.filter((cost) => cost.in === 'totals' || shownSites),
+        // The yard's cost only where the network has a port (a supplier is not one).
+        costs: costs.filter((cost) => (cost.in === 'totals' || shownSites) && (cost.key !== 'yard' || (built.ports ?? []).some((port) => !port.supplier))),
         notIncluded,
         knownLimits: [
             ...(storeSites.length ? ['A store or a dark store has no holding cost of its own: its stock room is charged the figure every stock without one of its own shares, shown under Holding cost.'] : []),

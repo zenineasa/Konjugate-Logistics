@@ -53,7 +53,10 @@ export const roles = {
             { key: 'teuPerDay', label: 'Handed inland', unit: 'TEU a day', value: null, detail: 'Empty: from IMF PortWatch when the port is matched, else the assumed volume a port. In a network counted in pallets each container counts as 10 of them; in one counted in TEU, as one.' },
             // How full its yard is in a normal week, as the time a box spends there: what a port measures (in India, the
             // Logistics Data Bank's import port dwell), and where a disruption's extra hours are counted from.
-            { key: 'yardHours', label: 'Time in the yard', unit: 'hours', value: 72, positive: true, detail: 'How long an import container waits in the yard in a normal week, from the berth to leaving by road or rail. The yard starts with that many hours of arrivals, so a disruption adds its hours to this. 72 until you give what the port measures.' }
+            { key: 'yardHours', label: 'Time in the yard', unit: 'hours', value: 72, positive: true, detail: 'How long an import container waits in the yard in a normal week, from the berth to leaving by road or rail. The yard starts with that many hours of arrivals, so a disruption adds its hours to this. 72 until you give what the port measures.' },
+            // What the boxes waiting in the yard cost: without it, a run that keeps them waiting reads as cheaper, since
+            // fewer vehicles ran.
+            { key: 'yardCost', label: 'Yard cost', unit: 'a pallet a day', goods: 'per', value: null, positive: true, detail: 'What a box waiting in the yard costs a day, as you count it: storage, ground rent, detention or demurrage. The boxes in the yard are charged it for every day they are there, in the running cost. Empty: the yard costs nothing, and the headline says so when a run keeps boxes waiting longer.' }
         ]
     },
     warehouse: {
@@ -446,6 +449,7 @@ export function networkSelection(allPins, allLinks, { paths = true, catalogue = 
         if (pin.role === 'port') {
             carry('teuPerDay', 'teuPerDay');
             carry('yardHours', 'yardHours');
+            carry('yardCost', 'yardCost');
         }
         if (pin.role === 'warehouse') {
             if (field('floorArea')?.value > 0) Object.assign(entry, { floorAreaSquareMetres: field('floorArea').value, floorAreaBasis: field('floorArea').basis });

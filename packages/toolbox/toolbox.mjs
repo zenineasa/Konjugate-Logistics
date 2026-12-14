@@ -4422,6 +4422,7 @@ function summariseRun(answer, id, run, start, duration) {
     const warehouseNames = [...new Set(view().lanes.filter((lane) => lane.kind !== 'store').map((lane) => lane.to))];
     const stores = view().stores ?? [];
     const days = (built.days * day - start) / day;
+    const pricedYards = view().ports.filter((port) => !port.supplier && port.yardCost > 0);
     const sampleSpark = (series, startTime, count = 12) => {
         if (!series || !series.length) return [];
         const pts = series.filter((p) => p[0] >= startTime - 1);
@@ -4491,6 +4492,8 @@ function summariseRun(answer, id, run, start, duration) {
             transport: both((series) => total(series, laneNames, 'transportCost')),
             fleet: both((series) => total(series, laneNames, 'fleetCost')),
             holding: both((series) => total(series, [...warehouseNames, ...stores.map((item) => item.stock)], 'holdingCost')),
+            // The boxes in a port's yard, charged its yard cost for every day they are there, where a port has one.
+            ...(pricedYards.length ? { yard: both((series) => pricedYards.reduce((sum, port) => sum + area(series[port.name]?.stock) * port.yardCost, 0)) } : {}),
             backlog: both((series) => total(series, townNames, 'backlogCost')),
             // Sales the stores could not make and that were lost, not waited for: in goods, and priced at each store's
             // value of a pallet sold.
@@ -4651,7 +4654,7 @@ function useFleetsOf(number, type) {
 
 // Transport, fleet and holding costs together: what running the network cost, scenario and baseline.
 function runningCost(totals) {
-    const sum = (side) => ['transport', 'fleet', 'holding'].reduce((total, key) => total + (totals[key]?.[side] ?? 0), 0);
+    const sum = (side) => ['transport', 'fleet', 'holding', 'yard'].reduce((total, key) => total + (totals[key]?.[side] ?? 0), 0);
     return { scenario: sum('scenario'), baseline: sum('baseline') };
 }
 
@@ -4679,7 +4682,9 @@ function scenarioHeadline(result) {
     const cost = runningCost(totals);
     // Cheaper to run because less was carried is no saving: said, where sales were lost and costs fell.
     const lostSales = totals.lost ? totals.lost.scenario - totals.lost.baseline > 0.05 : false;
-    const costs = result.absolute ? `running costs of ${number(cost.scenario)} since day ${number(result.start)}` : runningCostWords(totals, { lostSales });
+    // Boxes kept waiting longer in a yard that costs nothing: a fall in cost is not a saving.
+    const unpricedWait = !totals.yard && (result.ports ?? []).some((port) => port.yard && port.yard.scenario - port.yard.baseline > Math.max(1, 0.05 * port.yard.baseline));
+    const costs = result.absolute ? `running costs of ${number(cost.scenario)} since day ${number(result.start)}` : runningCostWords(totals, { lostSales, unpricedWait });
     return `${parts.map((part, index) => (index && !part.startsWith('and ') ? `, ${part}` : index ? ` ${part}` : part)).join('')}; ${costs}.`;
 }
 
@@ -4726,8 +4731,8 @@ function renderScenarioResult() {
                 ${result.totals.lost ? totalsRow(`Sales lost (${goods()})`, result.totals.lost, (value) => number(value, 1), { noise: 0.05 }, 'Sales the stores could not make for want of stock, whose shoppers went elsewhere rather than wait') : ''}
                 ${result.totals.lostValue ? totalsRow(costLabel('lostValue'), result.totals.lostValue, (value) => number(value), {}, 'The sales lost, at each store\'s value of a pallet sold') : ''}
                 ${result.totals.wasted ? totalsRow(`Goods wasted (${goods()})`, result.totals.wasted, (value) => number(value, 1), { noise: 0.05 }, 'Goods past their shelf life: what a warehouse or a store held beyond what it could send out or sell in time') : ''}
-                ${['transport', 'fleet', 'holding'].map((key) => totalsRow(costLabel(key), result.totals[key], (value) => number(value))).join('')}
-                ${totalsRow(costLabel('running'), running, (value) => number(value), {}, 'Transport, fleet and holding costs together')}
+                ${['transport', 'fleet', 'holding', ...(result.totals.yard ? ['yard'] : [])].map((key) => totalsRow(costLabel(key), result.totals[key], (value) => number(value))).join('')}
+                ${totalsRow(costLabel('running'), running, (value) => number(value), {}, result.totals.yard ? 'Transport, fleet, holding and yard costs together' : 'Transport, fleet and holding costs together')}
             </tbody></table>` : '';
     const detailTotals = result.totals ? `
         <table><thead><tr>${totalsHead}</tr></thead>

@@ -658,6 +658,7 @@ function buildScope({ builder, selection, route, links = null, settings, scope =
         // time a box waits there is counted from this, so it is said with its basis.
         const ownYard = Number(port.yardHours) > 0;
         const yardHours = ownYard ? Number(port.yardHours) : settings.yardHours;
+        if (Number(port.yardCost) > 0) note(port.name, 'Yard cost', Number(port.yardCost), `cost/${unit === 'pallets' ? 'pallet' : unit}/day`, 'user', 'Your figure: what a box waiting in its yard costs a day. The summary charges the yard\'s stock for it, in the running cost; it changes nothing in the model.');
         note(port.name, 'Time in the yard', yardHours, 'h', ownYard ? (port.yardHoursBasis ?? 'user') : 'assumed',
             `${ownYard && port.yardHoursBasis !== 'assumed' ? 'Your figure' : 'Assumed, until you give what the port measures'}: how long an import container waits in the yard in a normal week. The yard starts with ${number(yardHours, 1)} hours of arrivals, ${number(arrivals * yardHours / 24)} ${unit}.`);
         portNodes.set(port.id, place('port', portName, {
@@ -1206,7 +1207,9 @@ function buildScope({ builder, selection, route, links = null, settings, scope =
             name: label(port.name), site: port.name, category, supplier: Boolean(port.supplier), arrivals: supply.get(port.id),
             berths: suppliers.get(port.id)?.capacity ?? berthsOf.get(port.id) ?? supply.get(port.id) * settings.berthHeadroom, schedule: histories.get(port.id)?.samples ?? null,
             ...(suppliers.has(port.id) ? { leadDays: suppliers.get(port.id).leadTime } : {}),
-            usual: normals.get(port.id) ?? null, shift: port.activity?.shift ?? null
+            usual: normals.get(port.id) ?? null, shift: port.activity?.shift ?? null,
+            // What a box in its yard costs a day, when given: the summary charges the yard's stock for it.
+            ...(Number(port.yardCost) > 0 ? { yardCost: Number(port.yardCost) } : {})
         })),
         // How the toolbox sizes a lane's fleet, for a scenario that hires trucks.
         trucking: { truckCapacity, loadDays, idleReserve: settings.idleReserve },

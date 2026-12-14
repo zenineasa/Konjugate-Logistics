@@ -99,10 +99,11 @@ export const unchangedText = 'This run is the baseline\'s in every figure, to th
 // The running costs in a scenario's headline, against the baseline: the total as it changed, and each part of it
 // (transport, the fleet, holding stock) that moved by a twentieth or more, so the headline does not call costs the same
 // above a line that went up by a third (trains loaded short: transport up 34%, the whole up 0.4%, 15 October 2026).
-// `totals` holds { transport, fleet, holding } as { scenario, baseline }; `lostSales`: sales were lost, so a fall in
-// cost is said to be from carrying less.
-export const costParts = [['transport', 'transport'], ['fleet', 'the fleet'], ['holding', 'holding stock']];
-export function runningCostWords(totals, { lostSales = false } = {}) {
+// `totals` holds { transport, fleet, holding } as { scenario, baseline }, and `yard` where a port's yard is priced;
+// `lostSales`: sales were lost, so a fall in cost is said to be from carrying less; `unpricedWait`: boxes waited longer
+// in a port's yard that has no yard cost, so a fall in cost is not a saving, and is said so.
+export const costParts = [['transport', 'transport'], ['fleet', 'the fleet'], ['holding', 'holding stock'], ['yard', 'the yard']];
+export function runningCostWords(totals, { lostSales = false, unpricedWait = false } = {}) {
     const sum = (side) => costParts.reduce((total, [key]) => total + (totals[key]?.[side] ?? 0), 0);
     const [scenario, baseline] = [sum('scenario'), sum('baseline')];
     const change = scenario - baseline;
@@ -113,7 +114,8 @@ export function runningCostWords(totals, { lostSales = false } = {}) {
         .map(([words, value]) => `${words} ${value.scenario > value.baseline ? 'up' : 'down'} ${percent(Math.abs(value.scenario - value.baseline) / value.baseline)}`);
     const whole = share < 0.0005 ? 'running costs as in the baseline'
         : `running costs ${change > 0 ? 'up' : 'down'} ${number(Math.abs(change))} (${percent(share)}) against the baseline${change < 0 && lostSales ? ', as less was carried' : ''}`;
-    return moved.length ? `${whole}, ${listed(moved)}` : whole;
+    const said = moved.length ? `${whole}, ${listed(moved)}` : whole;
+    return change < 0 && unpricedWait ? `${said}, while the boxes waiting longer in the yard cost nothing: give the port a yard cost to count them` : said;
 }
 
 export const differs = (now, then, noise, relative = 0.005) => Math.abs(now - then) > Math.max(noise, relative * Math.abs(then));

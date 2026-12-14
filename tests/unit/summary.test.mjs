@@ -112,3 +112,17 @@ test('the time a box waits in a port\'s yard is read a day at a time, as a port 
     assert.equal(yardLine({ stock: [[0, 1]] }), null);
     assert.equal(yardLine(undefined), null);
 });
+
+test('a run that kept boxes waiting in a yard that costs nothing is not called cheaper without saying so; a priced yard is a part of the running cost', () => {
+    // A quarter of the trailers short: fewer vehicles ran, so the fleet cost fell.
+    const totals = { transport: { scenario: 40.1, baseline: 40.2 }, fleet: { scenario: 22.3, baseline: 23.9 }, holding: { scenario: 1.1, baseline: 1.5 } };
+    const plain = runningCostWords(totals);
+    assert.match(plain, /^running costs down /);
+    assert.doesNotMatch(plain, /yard/);
+    assert.match(runningCostWords(totals, { unpricedWait: true }), /, while the boxes waiting longer in the yard cost nothing: give the port a yard cost to count them$/);
+    // Priced, the yard is in the sum and said when it moved: here more than makes up for the fleet.
+    const priced = runningCostWords({ ...totals, yard: { scenario: 9, baseline: 2 } });
+    assert.match(priced, /^running costs up .*the yard up 350%/);
+    // Costs that rose are not explained away.
+    assert.doesNotMatch(runningCostWords({ ...totals, fleet: { scenario: 30, baseline: 23.9 } }, { unpricedWait: true }), /cost nothing/);
+});
