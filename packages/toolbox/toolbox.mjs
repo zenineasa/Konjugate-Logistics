@@ -4621,28 +4621,32 @@ function renderComparison(result) {
     // Two builds may have sized their fleets differently (each sizes what the user left to it from its own flows): said,
     // with a way to give this network the other run's fleets, so a shortage of a share is of the same fleet in both.
     const fleets = fleetDifference(latest.fleets, other.fleets);
-    const fleetNote = fleets?.links.length ? `<div class="notice warning fleetsDiffer">The two builds have different fleets on ${fleets.links.length} link${fleets.links.length === 1 ? '' : 's'}: ${vehicleCount(fleets.now)} vehicles in all in run ${latest.number}, ${vehicleCount(fleets.then)} in run ${other.number}. Each build sizes the fleets you left to it from its own flows, so the same shortage is a share of a different fleet. To compare like with like, give this network run ${other.number}'s fleets, build and run again.
-            <div class="buttons"><button type="button" id="useFleetsButton" data-run="${other.number}">Give this network run ${other.number}'s fleets</button></div></div>` : '';
+    const typeName = (id) => state.vehicles.find((type) => type.id === id)?.name.toLowerCase() ?? id;
+    const plural = (id) => `${typeName(id)}${/s$/.test(typeName(id)) ? '' : 's'}`;
+    const fleetNote = fleets?.types.length ? `<div class="notice warning fleetsDiffer">The two builds have different fleets: ${fleets.types.map((item) => `${vehicleCount(item.now)} ${plural(item.type)} in run ${latest.number} against ${vehicleCount(item.then)} in run ${other.number}, on ${item.links.length} link${item.links.length === 1 ? '' : 's'}`).join('; ')}. Each build sizes the fleets you left to it from its own flows, so the same shortage is a share of a different fleet. To compare like with like, give this network run ${other.number}'s fleet of what you mean to hold the same, build and run again.
+            <div class="buttons">${fleets.types.map((item) => `<button type="button" data-use-fleets="${escape(item.type)}" data-run="${other.number}">Give it run ${other.number}'s ${escape(plural(item.type))}</button>`).join('')}</div></div>` : '';
     return `<div class="comparison">${choose}
         <p class="small muted">Run ${other.number}, ${network}: ${escape(other.describe)}${sameStart}</p>${fleetNote}
         <table class="business"><thead><tr><th></th><th class="number">Run ${latest.number}</th><th class="number">Run ${other.number}</th><th class="number">difference</th></tr></thead><tbody>${body}</tbody></table>
     </div>`;
 }
 
-// Gives the network another run's fleets, link by link, as if each count were typed on its link's card: one step to undo.
-function useFleetsOf(number) {
+// Gives the network another run's fleet of one vehicle type, link by link, as if each count were typed on its link's
+// card, its other types as they are: one step to undo.
+function useFleetsOf(number, type) {
     const run = state.runs.find((item) => item.number === number);
     const nameOf = (id) => state.pins.find((pin) => pin.id === id)?.name;
-    const given = fleetsToGive(run?.fleets, state.links, nameOf, new Set(state.vehicles.map((type) => type.id)), typesPerLink);
-    if (!given.length) { refuse(`Run ${number} kept no fleets for the links on the map now.`); return; }
-    checkpoint(`giving the network run ${number}'s fleets`);
+    const name = state.vehicles.find((item) => item.id === type)?.name.toLowerCase() ?? type;
+    const given = fleetsToGive(run?.fleets, state.links, nameOf, type, linkVehicles);
+    if (!given.length) { refuse(`Run ${number} kept no fleet of ${name}s for the links on the map now.`); return; }
+    checkpoint(`giving the network run ${number}'s ${name}s`);
     for (const { link, vehicles } of given) {
         link.vehicles = vehicles;
         keepLink(link);
     }
     $('#selectionCard').dataset.for = '';
     networkChanged();
-    $('#scenarioStatus').innerHTML = notice('ok', `${given.length} link${given.length === 1 ? '' : 's'} given run ${number}'s fleets, as yours on their cards. Build and run again to compare like with like.`);
+    $('#scenarioStatus').innerHTML = notice('ok', `${given.length} link${given.length === 1 ? '' : 's'} given run ${number}'s ${name}s, as yours on their cards; their other vehicles as they were. Build and run again to compare like with like.`);
 }
 
 // Transport, fleet and holding costs together: what running the network cost, scenario and baseline.
@@ -4777,8 +4781,12 @@ function renderScenarioResult() {
     // How long a box waited in each port's yard: the longest since the scenario began, against the baseline, with its line.
     const yardPorts = (result.ports ?? []).filter((port) => port.yard);
     const yardTable = yardPorts.length ? `
-        <table class="business" id="yardResult"><thead><tr><th>Port</th><th class="number" title="The longest a box waited in its yard, in hours, a day at a time since the scenario began: the yard's stock over what left it that day">longest in the yard (h)</th><th class="number">baseline</th><th class="number" title="The yard in a normal week, as built: its time in the yard">normal</th><th class="number">day</th></tr></thead>
-            <tbody>${yardPorts.map((port) => `<tr><td><div class="nameWithSpark"><span>${escape(port.name)}</span>${drawSpark(port.yard.scenPts, port.yard.basePts, { stroke: 'var(--danger)' })}</div></td><td${worse(port.yard.scenario, port.yard.baseline, { noise: 0.5 })}>${number(port.yard.scenario, 1)}</td><td class="number">${number(port.yard.baseline, 1)}</td><td class="number">${number(port.yard.normal, 1)}</td><td class="number">${number(port.yard.day, 1)}</td></tr>`).join('')}</tbody></table>` : '';
+        <table class="business" id="yardResult"><thead><tr><th>Port</th><th class="number" title="The longest a box waited in its yard, in hours, a day at a time since the scenario began: the yard's stock over what left it that day">in the yard (h)</th><th class="number">baseline</th></tr></thead>
+            <tbody>${yardPorts.map((port) => {
+                // Its normal, and the day of the longest wait when the yard rose above it (a yard that held still has none).
+                const rose = port.yard.scenario - port.yard.baseline > Math.max(0.5, 0.01 * port.yard.baseline);
+                return `<tr><td><div class="nameWithSpark"><span>${escape(port.name)}</span>${drawSpark(port.yard.scenPts, port.yard.basePts, { stroke: 'var(--danger)' })}</div><div class="basis">normally ${number(port.yard.normal, 1)} h${rose ? `; the longest on day ${number(port.yard.day)}` : ''}</div></td><td${worse(port.yard.scenario, port.yard.baseline, { noise: 0.5 })}>${number(port.yard.scenario, 1)}</td><td class="number">${number(port.yard.baseline, 1)}</td></tr>`;
+            }).join('')}</tbody></table>` : '';
     const detailsWereOpen = $('#scenarioResult details.resultDetails')?.open ?? false;
     $('#scenarioResult').innerHTML = `
         <p class="small">${escape(describe)}</p>
@@ -4796,7 +4804,7 @@ function renderScenarioResult() {
         </details>
         <p class="muted small">Sales lost and goods wasted are in ${goods()}; costs and values are in ${escape(moneyIn(state.currency))}, counted from the day the scenario starts.${result.assumedValue ? ' Sales lost are priced at a value of a pallet that is assumed, a placeholder: give each store, or each category, your own.' : ''} The forked run is in the canvas beside the baseline; Show in Konjugate brings it forward.</p>`;
     wireCostPanel($('#scenarioResult'));
-    $('#useFleetsButton')?.addEventListener('click', (event) => useFleetsOf(Number(event.currentTarget.dataset.run)));
+    document.querySelectorAll('#scenarioResult [data-use-fleets]').forEach((button) => button.addEventListener('click', () => useFleetsOf(Number(button.dataset.run), button.dataset.useFleets)));
     $('#compareSelect')?.addEventListener('change', () => {
         state.compareWith = $('#compareSelect').value ? Number($('#compareSelect').value) : null;
         renderScenarioResult();

@@ -1220,18 +1220,52 @@ try {
         await page.click('#runScenarioButton');
         await page.waitForFunction((number) => window.logisticsToolboxState.runs.at(-1)?.number === number + 1 && !window.logisticsToolboxState.busy, before, { timeout: 120000 }).catch(fail);
         await page.waitForSelector('#scenarioResult .fleetsDiffer', { timeout: 10000 }).catch(async (error) => fail(new Error(`${error.message}\nRuns: ${await page.evaluate(() => JSON.stringify(window.logisticsToolboxState.runs.slice(-3).map((run) => ({ number: run.number, builtAt: run.builtAt, fleets: run.fleets }))))}\nComparison: ${await page.evaluate(() => document.querySelector('#scenarioResult .comparison')?.textContent ?? 'none')}\nCompared with: ${await stateOf(() => String(window.logisticsToolboxState.compareWith))}, the result's run ${await stateOf(() => String(window.logisticsToolboxState.scenario?.run))}\nResult: ${(await page.textContent('#scenarioResult')).slice(0, 600)}`)));
-        assert.match(await page.textContent('#scenarioResult .fleetsDiffer'), new RegExp(`^The two builds have different fleets on \\d+ links?: [\\d.,]+ vehicles in all in run ${before + 1}, [\\d.,]+ in run ${before}\\.`));
+        assert.match(await page.textContent('#scenarioResult .fleetsDiffer'), new RegExp(`^The two builds have different fleets: [\\d.,]+ heavy trucks in run ${before + 1} against [\\d.,]+ in run ${before}, on \\d+ links?`));
         const kept = await page.evaluate((number) => window.logisticsToolboxState.runs.find((run) => run.number === number).fleets, before);
         const vehiclesBefore = await stateOf(() => JSON.stringify(window.logisticsToolboxState.links.map((link) => link.vehicles ?? null)));
-        await page.click('#useFleetsButton');
-        assert.match(await page.textContent('#scenarioStatus'), new RegExp(`^\\d+ links? given run ${before}'s fleets`));
+        await page.click('#scenarioResult [data-use-fleets="heavyTruck"]');
+        assert.match(await page.textContent('#scenarioStatus'), new RegExp(`^\\d+ links? given run ${before}'s heavy trucks, as yours on their cards; their other vehicles as they were`));
+        const earlier = JSON.parse(vehiclesBefore);
         const given = (await stateOf(() => window.logisticsToolboxState.links.map((link) => {
             const name = (id) => window.logisticsToolboxState.pins.find((pin) => pin.id === id).name;
             return [`${name(link.from)} → ${name(link.to)}`, link.vehicles ?? null, link.basis];
-        }))).filter(([key]) => kept[key]);
-        assert.ok(given.length > 0 && given.every(([key, vehicles, basis]) => basis === 'user' && vehicles?.length && vehicles.every((item) => item.fleet === Math.round(kept[key][item.type]))), `each link given run ${before}'s fleet: ${JSON.stringify(given)}`);
+        }))).map((entry, index) => [...entry, earlier[index]]).filter(([key, vehicles]) => kept[key]?.heavyTruck !== undefined && vehicles?.some((item) => item.type === 'heavyTruck'));
+        const otherFleet = (vehicles, type) => (vehicles ?? []).find((item) => item.type === type)?.fleet ?? null;
+        assert.ok(given.length > 0 && given.every(([key, vehicles, basis, was]) => basis === 'user' && vehicles.every((item) => (item.type === 'heavyTruck' ? item.fleet === Math.round(kept[key].heavyTruck) : item.fleet === otherFleet(was, item.type)))), `each link given run ${before}'s heavy trucks, its other vehicles as they were: ${JSON.stringify(given)}`);
         await page.click('#undoButtonTool');
         assert.equal(await stateOf(() => JSON.stringify(window.logisticsToolboxState.links.map((link) => link.vehicles ?? null))), vehiclesBefore, 'one step undoes it');
+        // A network with a port: its result says how long a box waited in the yard, with the yard's normal, in a table
+        // that fits the panel.
+        // (A network with a port offers the chokepoint scenario, whose form shows the chokepoints' recent traffic from IMF
+        // PortWatch: that one fetch is this step's, checked and set aside, so the sample region's own steps still fetch
+        // nothing.)
+        const requestsBefore = host.requests.length;
+        await page.click('[data-add="port"]');
+        await clickAt({ lat: -29.97, lon: -19.86 });
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('#selectionCard:not([hidden]) #field-teuPerDay');
+        await page.fill('#field-teuPerDay', '12');
+        await page.dispatchEvent('#field-teuPerDay', 'change');
+        // A port is not linked by itself (one with no links is kept for cargo diverted to it): linked from its card.
+        for (const warehouse of ['Warehouse 1', 'Warehouse 2']) {
+            const id = await page.evaluate((name) => window.logisticsToolboxState.pins.find((pin) => pin.name === name).id, warehouse);
+            await page.selectOption('#selectionCard [data-add-link="out"]', id);
+            await settled();
+        }
+        const builtBefore = await stateOf(() => window.logisticsToolboxState.built.builtAt);
+        await page.evaluate(() => document.querySelector('#buildButton').click());
+        await page.waitForFunction((at) => window.logisticsToolboxState.built?.builtAt > at && !window.logisticsToolboxState.busy, builtBefore, { timeout: 120000 }).catch(async (error) => fail(new Error(`${error.message}\nBuild: ${await page.textContent('#buildStatus')}\nNetwork: ${await page.textContent('#networkStatus')}\nPorts: ${await stateOf(() => JSON.stringify(window.logisticsToolboxState.pins.filter((pin) => pin.role === 'port').map((pin) => [pin.name, pin.lat, pin.lon])))}`)));
+        await page.selectOption('#scenarioSelect', 'fleetChange');
+        await page.selectOption('#fleetLanesSelect', 'all');
+        await page.fill('#fleetChangeInput', '-50');
+        await page.fill('#startInput', '5');
+        await page.fill('#durationInput', '10');
+        await page.click('#runScenarioButton');
+        await page.waitForSelector('#scenarioResult #yardResult', { timeout: 120000 }).catch(fail);
+        assert.match(await page.textContent('#yardResult tbody'), /normally 72\.0 h; the longest on day \d+/, await page.evaluate(() => document.querySelector('#yardResult').outerHTML.slice(0, 1500)));
+        await fitsPanel('the time in a port\'s yard');
+        const ours = host.requests.splice(requestsBefore);
+        assert.ok(ours.every((url) => /arcgis\.com\/.*Chokepoints/.test(url)), `only the chokepoints' traffic was fetched: ${ours.join(', ')}`);
         noErrors();
     }
 

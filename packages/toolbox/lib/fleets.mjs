@@ -21,30 +21,32 @@ export function fleetsOfBuild(lanes = []) {
     return fleets;
 }
 
-const totalOf = (counts) => Object.values(counts).reduce((sum, count) => sum + count, 0);
-
-// How two runs' fleets differ, on the links both have: the links whose fleets differ (by more than a tenth of a vehicle
-// of any type), and the vehicles in all on the links both have, in each. Null when either run kept none.
+// How two runs' fleets differ, by vehicle type, on the links both have: for each type, the links whose fleet of it
+// differs (by more than a tenth of a vehicle) and its vehicles in all on the links both have, in each run. Only the
+// types that differ are listed. Null when either run kept none.
+// A comparison often means to change one type and hold the rest: more by rail is more trains on the same trailers.
 export function fleetDifference(now, then) {
     if (!now || !then) return null;
     const shared = Object.keys(now).filter((key) => then[key]);
-    const links = shared.filter((key) => {
-        const types = new Set([...Object.keys(now[key]), ...Object.keys(then[key])]);
-        return [...types].some((type) => Math.abs((now[key][type] ?? 0) - (then[key][type] ?? 0)) > 0.1);
-    });
-    return { links, now: shared.reduce((sum, key) => sum + totalOf(now[key]), 0), then: shared.reduce((sum, key) => sum + totalOf(then[key]), 0) };
+    const types = [...new Set(shared.flatMap((key) => [...Object.keys(now[key]), ...Object.keys(then[key])]))];
+    const byType = types.map((type) => {
+        const links = shared.filter((key) => Math.abs((now[key][type] ?? 0) - (then[key][type] ?? 0)) > 0.1);
+        const total = (fleets) => shared.reduce((sum, key) => sum + (fleets[key][type] ?? 0), 0);
+        return { type, links, now: total(now), then: total(then) };
+    }).filter((item) => item.links.length);
+    return { types: byType, links: [...new Set(byType.flatMap((item) => item.links))] };
 }
 
-// The vehicles to give each link so it has the fleets of `then`: [{ link, vehicles: [{ type, fleet }] }] for the links
-// (`links`, the window's { id, from, to }, with `nameOf` a pin's name by id) that `then` has a fleet for, in whole
-// vehicles, of the types the catalogue still has (`known`, type ids), at most `most` types a link.
-export function fleetsToGive(then, links, nameOf, known, most = 2) {
+// The vehicles to give each link so that its fleet of `type` is the one `then` had: [{ link, vehicles }] for the links
+// (`links`, the window's { id, from, to }, with `nameOf` a pin's name by id) that `then` has a fleet of that type for,
+// and that carry it now (`current(link)`: the link's vehicles, [{ type, fleet }]). Its other types are left as they are.
+export function fleetsToGive(then, links, nameOf, type, current) {
     const given = [];
     for (const link of links) {
-        const counts = then?.[`${nameOf(link.from)} → ${nameOf(link.to)}`];
-        if (!counts) continue;
-        const vehicles = Object.entries(counts).filter(([type]) => known.has(type)).slice(0, most).map(([type, count]) => ({ type, fleet: Math.max(0, Math.round(count)) }));
-        if (vehicles.length) given.push({ link, vehicles });
+        const count = then?.[`${nameOf(link.from)} → ${nameOf(link.to)}`]?.[type];
+        const carried = current(link);
+        if (count === undefined || !carried.some((item) => item.type === type)) continue;
+        given.push({ link, vehicles: carried.map((item) => (item.type === type ? { type, fleet: Math.max(0, Math.round(count)) } : { ...item })) });
     }
     return given;
 }

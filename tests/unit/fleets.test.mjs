@@ -25,25 +25,32 @@ test('a build\'s fleets are kept by link and type, a link\'s categories added up
     assert.deepEqual(fleetsOfBuild(undefined), {});
 });
 
-test('two runs\' fleets are told apart on the links both have, with the vehicles in all in each', () => {
+test('two runs\' fleets are told apart by type, on the links both have, with each type\'s vehicles in all in each', () => {
     const then = fleetsOfBuild(lanes);
-    // A build with a quarter more by rail: fewer trailers on the road links, more trains, and a link the other lacks.
+    // A build with more by rail: fewer trailers on one road link, more trains, and a link the other lacks.
     const now = { 'Port → CFS A': { heavyTruck: 40 }, 'Port → CFS B': { heavyTruck: 228 }, 'Port → Gateway': { freightTrain: 48 }, 'Port → Depot': { heavyTruck: 9 } };
     const difference = fleetDifference(now, then);
+    assert.deepEqual(difference.types, [
+        { type: 'heavyTruck', links: ['Port → CFS A'], now: 268, then: 275 },
+        { type: 'freightTrain', links: ['Port → Gateway'], now: 48, then: 29 }
+    ]);
     assert.deepEqual(difference.links, ['Port → CFS A', 'Port → Gateway']);
-    assert.deepEqual([difference.now, difference.then], [316, 304]);
-    assert.deepEqual(fleetDifference(then, then).links, [], 'the same build: nothing to say');
+    assert.deepEqual(fleetDifference(then, then).types, [], 'the same build: nothing to say');
     // A fleet shared among categories comes back a hair off: not a difference.
-    assert.deepEqual(fleetDifference({ 'Port → CFS A': { heavyTruck: 47.04 } }, { 'Port → CFS A': { heavyTruck: 47 } }).links, []);
+    assert.deepEqual(fleetDifference({ 'Port → CFS A': { heavyTruck: 47.04 } }, { 'Port → CFS A': { heavyTruck: 47 } }).types, []);
     assert.equal(fleetDifference(now, undefined), null, 'a run kept before fleets were kept');
 });
 
-test('the network is given another run\'s fleets in whole vehicles, on the links the map still has, of the types it still has', () => {
+test('the network is given another run\'s fleet of one type in whole vehicles, its other types as they are', () => {
     const then = fleetsOfBuild(lanes);
     const names = { p: 'Port', a: 'CFS A', b: 'CFS B', g: 'Gateway', n: 'New CFS' };
     const links = [{ id: 'pa', from: 'p', to: 'a' }, { id: 'pb', from: 'p', to: 'b' }, { id: 'pg', from: 'p', to: 'g' }, { id: 'pn', from: 'p', to: 'n' }];
-    const given = fleetsToGive(then, links, (id) => names[id], new Set(['heavyTruck', 'mediumTruck']));
-    assert.deepEqual(given.map(({ link, vehicles }) => [link.id, vehicles]), [['pa', [{ type: 'heavyTruck', fleet: 47 }]], ['pb', [{ type: 'heavyTruck', fleet: 228 }]]],
-        'the train is no longer in the catalogue, and the new link has no fleet in that run');
-    assert.deepEqual(fleetsToGive(undefined, links, (id) => names[id], new Set(['heavyTruck'])), []);
+    // As the window has them now: the trailers sized by the build, one link on two types, the train link on 48 trains.
+    const current = (link) => ({ pa: [{ type: 'heavyTruck', fleet: null }], pb: [{ type: 'heavyTruck', fleet: null }, { type: 'mediumTruck', fleet: 4 }], pg: [{ type: 'freightTrain', fleet: 48 }], pn: [{ type: 'heavyTruck', fleet: null }] })[link.id];
+    const given = fleetsToGive(then, links, (id) => names[id], 'heavyTruck', current);
+    assert.deepEqual(given.map(({ link, vehicles }) => [link.id, vehicles]), [
+        ['pa', [{ type: 'heavyTruck', fleet: 47 }]],
+        ['pb', [{ type: 'heavyTruck', fleet: 228 }, { type: 'mediumTruck', fleet: 4 }]]
+    ], 'the trains are left as they are, and the new link has no fleet in that run');
+    assert.deepEqual(fleetsToGive(undefined, links, (id) => names[id], 'heavyTruck', current), []);
 });
