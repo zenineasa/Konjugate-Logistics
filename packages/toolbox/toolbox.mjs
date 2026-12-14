@@ -3283,7 +3283,21 @@ function renderMarks() {
     const downed = built && state.scenario?.id === 'siteDown' && state.mapShows !== 'baseline' ? state.scenario.siteDown : null;
     const downPin = downed ? pinNamed(downed.site) : null;
     const downRings = downPin ? [{ lat: downPin.lat, lon: downPin.lon, kind: 'down', title: `${downed.site}: ${downed.kind === 'warehouse' ? 'down' : 'closed'} from day ${downed.startDay} for ${downed.days} days` }] : [];
-    map.setMarks([...marks, ...rings, ...downRings]);
+    // Each port's yard, after a run whose lanes are on the map: its time in the yard, the normal in the baseline view and
+    // the longest while the scenario lasted in the scenario's. A jam a shortage makes is in the yard, not on the lanes.
+    const result = built && state.scenario?.flows && built.corridors ? state.scenario : null;
+    const yards = (result?.ports ?? []).filter((port) => port.yard && pinNamed(port.name)).map((port) => {
+        const pin = pinNamed(port.name);
+        const hours = state.mapShows === 'baseline' ? port.yard.baseline : port.yard.scenario;
+        const worse = hours > 1.1 * port.yard.normal + 1;
+        return {
+            lat: pin.lat, lon: pin.lon, kind: 'yard', hours, normal: port.yard.normal, worse,
+            label: worse ? `${number(hours, 1)} h in the yard, normally ${number(port.yard.normal, 1)}` : `${number(hours, 1)} h in the yard`,
+            title: `${port.name}: ${state.mapShows === 'baseline' ? 'its normal time in the yard' : 'the longest a box waited in its yard while the scenario lasted'}`
+        };
+    });
+    map.setMarks([...marks, ...rings, ...downRings, ...yards]);
+    $('#legendYard').hidden = !yards.length;
     $('#legendDown').hidden = !downRings.length;
     $('#legendSupplier').hidden = !rings.length;
     $('#legendClosed').hidden = !marks.length;

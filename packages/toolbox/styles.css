@@ -377,10 +377,15 @@ td.better { color: var(--ok); font-weight: 600; }
 #map .roadMark .markCasing { stroke: rgba(0, 0, 0, 0.75); stroke-linecap: round; fill: none; }
 #map .roadMark .markCross { stroke: #ff3b30; stroke-linecap: round; fill: none; }
 #map .roadMark.planned { opacity: 0.7; }
+/* A port's time in the yard: teal at its normal, red when the yard is backed up. */
+#map .yardMark .yardDisc { fill: rgba(69, 198, 184, 0.18); stroke: rgba(69, 198, 184, 0.9); }
+#map .yardMark.worse .yardDisc { fill: rgba(255, 59, 48, 0.22); stroke: #ff3b30; }
+#map .yardMark.worse .yardLabel { fill: #ffb3ad; }
 #map .siteMark .markRing { stroke: #ff9500; fill: none; }
 #map .siteMark.down .markRing { stroke: #ff3b30; }
 .swatch.downMark { background: none; border: 2px dashed #ff3b30; border-radius: 50%; }
 .swatch.supplierMark { background: none; border: 2px dashed #ff9500; border-radius: 50%; }
+.swatch.yardSwatch { background: rgba(255, 59, 48, 0.22); border: 2px solid #ff3b30; border-radius: 50%; }
 .swatch.closedMark { background: none; color: #ff3b30; font-style: normal; font-weight: 700; width: auto; height: auto; }
 
 /* Travel times: a list of links, each with the route's estimate, your time, when it holds and the maps; a flag on a time

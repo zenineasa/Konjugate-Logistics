@@ -1295,6 +1295,20 @@ try {
         await page.waitForSelector('#scenarioResult #yardResult', { timeout: 120000 }).catch(fail);
         assert.match(await page.textContent('#yardResult tbody'), /normally 72\.0 h; the longest on day \d+/, await page.evaluate(() => document.querySelector('#yardResult').outerHTML.slice(0, 1500)));
         await fitsPanel('the time in a port\'s yard');
+        // On the map, the port's yard: what piles up there does not show on the lanes, so after the run the port has a disc
+        // whose area is its time in the yard, red with the longest wait in the scenario's view, teal at its normal in the
+        // baseline's, with the hours beside it.
+        await page.waitForSelector('#map [data-mark="yard"]', { timeout: 10000 }).catch(fail);
+        const yardMark = () => page.evaluate(() => { const group = document.querySelector('#map [data-mark="yard"]'); return { worse: group.classList.contains('worse'), label: group.querySelector('text').textContent, r: Number(group.querySelector('circle').getAttribute('r')) }; });
+        const yardDuring = await yardMark();
+        assert.ok(yardDuring.worse, JSON.stringify(yardDuring));
+        assert.match(yardDuring.label, /^[\d,.]+ h in the yard, normally 72\.0$/);
+        assert.equal(await page.isVisible('#legendYard'), true);
+        await page.click('#flowView [data-flows="baseline"]');
+        const yardNormal = await yardMark();
+        assert.deepEqual([yardNormal.worse, yardNormal.label], [false, '72.0 h in the yard']);
+        assert.ok(yardDuring.r > 1.2 * yardNormal.r, `the disc grows with the hours: ${yardDuring.r} against ${yardNormal.r}`);
+        await page.click('#flowView [data-flows="scenario"]');
         // The yard costs nothing yet: fewer vehicles ran, so running costs fell, and the headline says that is no saving.
         assert.match(await page.textContent('#scenarioResult .headline'), /running costs down .*, while the boxes waiting longer in the yard cost nothing: give the port a yard cost to count them\.$/);
         assert.equal(await page.locator('#scenarioResult .business td:text-is("Yard cost")').count(), 0);

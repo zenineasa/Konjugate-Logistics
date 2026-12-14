@@ -261,7 +261,8 @@ export class MapView {
     }
 
     // `marks`: [{ lat, lon, kind: 'closed' | 'planned', title }]. A closed road is a red X; one a scenario is about to
-    // close, a fainter, dashed X.
+    // close, a fainter, dashed X. A port's yard is { kind: 'yard', hours, normal, worse, label }: a disc round the port
+    // whose area is its time in the yard against its normal, with the hours beside it.
     setMarks(marks) {
         this.marks = marks ?? [];
         this.drawMarks();
@@ -274,6 +275,17 @@ export class MapView {
             const { x, y } = this.project(mark.lat, mark.lon);
             const arm = 8 * unit;
             const cross = `M${x - arm} ${y - arm}L${x + arm} ${y + arm}M${x + arm} ${y - arm}L${x - arm} ${y + arm}`;
+            // A port's yard: what piles up there does not show on the lanes (a few percent fewer boxes leave a day, and the
+            // yard grows fourfold), so its time in the yard is drawn at the port, its area in proportion to the hours.
+            if (mark.kind === 'yard') {
+                const group = element('g', { class: `yardMark${mark.worse ? ' worse' : ''}`, 'data-mark': 'yard' }, this.markLayer);
+                const r = 14 * unit * Math.sqrt(Math.max(1, mark.hours / Math.max(mark.normal, 1e-9)));
+                element('circle', { cx: x, cy: y, r, class: 'yardDisc', 'stroke-width': 2 * unit }, group);
+                const label = element('text', { x: x - r * 0.75, y: y - r * 0.75 - 4 * unit, 'text-anchor': 'end', class: 'label yardLabel', 'font-size': 13 * unit, 'stroke-width': 3 * unit }, group);
+                label.textContent = mark.label;
+                if (mark.title) element('title', {}, group).textContent = mark.title;
+                continue;
+            }
             // A supplier in trouble, or a site that is down: a ring round its pin, not a cross on a road.
             if (mark.kind === 'supplier' || mark.kind === 'down') {
                 const ring = element('g', { class: `siteMark ${mark.kind}`, 'data-mark': mark.kind }, this.markLayer);
