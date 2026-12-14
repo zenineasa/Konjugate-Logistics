@@ -741,6 +741,8 @@ try {
     assert.ok(host.session?.version === 2 && host.session.pins.length === placements.length, 'the session went with the model');
     assert.match(await page.textContent('#buildResult'), /pallets\/day.*medium truck/s, 'each lane says the vehicles it runs on, under its name');
     await fitsPanel('the built model\'s tables');
+    // The panel and the lists in it scroll with thin scroll bars in the theme's colours, not the system's light ones.
+    assert.deepEqual(await page.evaluate(() => [document.querySelector('.panel'), document.querySelector('#pinList')].map((item) => [getComputedStyle(item).scrollbarWidth, getComputedStyle(item).scrollbarColor])), [['thin', 'rgb(46, 85, 114) rgba(0, 0, 0, 0)'], ['thin', 'rgb(46, 85, 114) rgba(0, 0, 0, 0)']]);
     // Vehicles are counted to a tenth: a fleet shared among categories and added up again is not written to its last digit.
     assert.doesNotMatch(await page.textContent('#buildResult table'), /\d\.\d{2,} (heavy|medium|refrigerated|mini)/);
     assert.ok(storeLanes.some((lane) => lane.site === 'Harbour shop' && lane.category === 'ambient' && lane.vehicles[0].type === 'smallTruck'), 'Harbour shop restocked by small trucks');
@@ -947,7 +949,7 @@ try {
         assert.match(result, /fullest/, 'a warehouse with room for 400 pallets says how full it got');
         // In business terms first: one sentence, then demand met, sales lost and running costs; the rest under Details.
         const headline = await page.textContent('#scenarioResult .headline');
-        assert.match(headline, /^Harbour shop ran out of Ambient, Chilled and Frozen for [\d.]+ days( and was short for [\d.]+)?, losing [\d,.]+ pallets of sales, worth [\d,]+ INR at an assumed value of a pallet; running costs ((up|down) [\d,]+ \([\d.]+%\) against|as in) the baseline(, as less was carried)?(, ([a-z ]+ (up|down) [\d.,]+%)(( and |, )[a-z ]+ (up|down) [\d.,]+%)*)?\.$/, headline);
+        assert.match(headline, /^Harbour shop ran out of Ambient, Chilled and Frozen for [\d.]+ days( and was short for [\d.]+)?, losing [\d,.]+ pallets of sales, worth [\d,.]+( lakh| crore)? INR at an assumed value of a pallet; running costs ((up|down) [\d,.]+( lakh| crore)? \([\d.]+%\) against|as in) the baseline(, as less was carried)?(, ([a-z ]+ (up|down) [\d.,]+%)(( and |, )[a-z ]+ (up|down) [\d.,]+%)*)?\.$/, headline);
         // By category: the closed road carried all three, so one store ran out of each, and the sales lost add up.
         const byCategory = await stateOf(() => window.logisticsToolboxState.scenario.byCategory);
         assert.deepEqual(byCategory.map((item) => [item.name, item.storesOut]), [['Ambient', 1], ['Chilled', 1], ['Frozen', 1]]);
@@ -1046,7 +1048,9 @@ try {
         assert.match(await page.textContent('#scenarioResult .comparison'), /Run 1, on the same build of the network: Warehouse 1 → Harbour shop closed from day 5 for 10 days/);
         assert.equal(await page.inputValue('#compareSelect'), '1', 'set beside the run before it');
         const [now, then, difference] = side['Value of sales lost'];
-        assert.ok(Number(now[0].replace(/,/g, '')) < Number(then[0].replace(/,/g, '')) && /better/.test(difference[1]) && /^−/.test(difference[0]), `a shorter closure loses less (${JSON.stringify(side['Value of sales lost'])})`);
+        // In rupees, a sum in the comparison may be in lakh or crore, as the headline says it.
+        const amount = (text) => Number(text.replace(/,/g, '').replace(/ (lakh|crore)$/, '')) * ({ lakh: 1e5, crore: 1e7 }[text.match(/(lakh|crore)$/)?.[1]] ?? 1);
+        assert.ok(amount(now[0]) < amount(then[0]) && /better/.test(difference[1]) && /^−/.test(difference[0]), `a shorter closure loses less (${JSON.stringify(side['Value of sales lost'])})`);
         assert.ok(/better/.test(side['Longest a store was out (days)'][2][1]));
         // Still open for the new run, with run 1's figures beside it, said to be on the same build.
         assert.equal(await page.evaluate(() => document.querySelector('#scenarioResult details.costsExplained').open), true);
@@ -1106,7 +1110,7 @@ try {
         assert.equal(await page.locator('#map .siteMark.supplier').count(), 0, 'the supplier\'s ring goes with its scenario');
         // Closed, it sold nothing with stock on its shelves: that is not a store running short, and the headline does not call it one.
         const closedHeadline = await page.textContent('#scenarioResult .headline');
-        assert.match(closedHeadline, /^No store ran out, but [\d,.]+ pallets of sales were lost, worth [\d,]+ INR at an assumed value of a pallet;/, closedHeadline);
+        assert.match(closedHeadline, /^No store ran out, but [\d,.]+ pallets of sales were lost, worth [\d,.]+( lakh| crore)? INR at an assumed value of a pallet;/, closedHeadline);
         assert.equal(await page.isVisible('#legendDown'), true);
         // The weakest link: each supplier starting nothing new and each warehouse down, run in turn for the ten days and
         // ranked by the sales they lose, worst first, none of them kept as a run of its own; then the worst run alone.
@@ -1120,7 +1124,7 @@ try {
         assert.ok(ranking.rows[0].lostValue > 0 && ranking.rows[0].storesOut > 0, 'the worst failure empties stores and loses sales');
         assert.deepEqual([ranking.start, ranking.days], [5, 10]);
         const worst = ranking.rows[0];
-        assert.match(await page.textContent('#rankingResult .headline'), new RegExp(`^The weakest link: ${worst.name}\\. If ${worst.what} for 10 days, it costs most, losing sales worth [\\d,]+ INR\\.`));
+        assert.match(await page.textContent('#rankingResult .headline'), new RegExp(`^The weakest link: ${worst.name}\\. If ${worst.what} for 10 days, it costs most, losing sales worth [\\d,.]+( lakh| crore)? INR\\.`));
         assert.equal(await page.locator('#rankingTable tbody tr').count(), 4);
         assert.match(await page.textContent('#rankingTable tbody tr'), new RegExp(`^1${worst.what}`));
         await fitsPanel('the ranking');
@@ -1163,7 +1167,7 @@ try {
         assert.equal(planned.totals.lost.baseline, 0, 'what the plan loses is its own: set against nothing');
         const chilledLost = planned.byCategory.find((item) => item.name === 'Chilled').lost.scenario;
         assert.ok(chilledLost > 0.1 && planned.byCategory.find((item) => item.name === 'Ambient').lost.scenario < 1e-6, `the festival loses sales of chilled goods alone (${chilledLost})`);
-        assert.match(await page.textContent('#scenarioResult .headline'), /running costs of [\d,]+ since day 5\.$/);
+        assert.match(await page.textContent('#scenarioResult .headline'), /running costs of [\d,.]+( lakh| crore)? since day 5\.$/);
         assert.deepEqual(await page.$$eval('#scenarioResult table.business thead', (heads) => [...heads[0].querySelectorAll('th')].map((cell) => cell.textContent)), ['Since day 5', 'As planned']);
         // A new site: the network as it is and the network with Warehouse 3 open, each built and run with the road to
         // Harbour shop closed for the ten days. With the candidate, which also restocks Harbour shop, the closure costs
@@ -1271,7 +1275,8 @@ try {
         await clickAt(await stateOf(() => window.logisticsToolboxState.pins.find((pin) => pin.role === 'port')));
         await page.waitForSelector('#selectionCard:not([hidden]) #field-yardCost');
         assert.equal(await page.evaluate(() => document.querySelector('#field-yardCost').nextElementSibling.textContent), 'a pallet a day');
-        await page.fill('#field-yardCost', '20');
+        // (A yard cost large enough to put the running cost in crore: money is in INR since step 5.)
+        await page.fill('#field-yardCost', '2000000');
         await page.dispatchEvent('#field-yardCost', 'change');
         await page.keyboard.press('Escape');
         const yardPricedAt = await stateOf(() => window.logisticsToolboxState.built.builtAt);
@@ -1282,6 +1287,25 @@ try {
         assert.doesNotMatch(await page.textContent('#scenarioResult .headline'), /cost nothing/);
         assert.match(await page.textContent('#scenarioResult .headline'), /the yard up \d+%/);
         assert.ok(await stateOf(() => window.logisticsToolboxState.scenario.totals.yard.scenario > window.logisticsToolboxState.scenario.totals.yard.baseline));
+        // Set beside the run before, three columns of figures share the panel: in rupees the comparison says large sums
+        // in crore or lakh, as the headline does, so its labels keep their words whole instead of breaking letter by letter.
+        const inRupees = await page.evaluate(() => [...document.querySelectorAll('#scenarioResult .comparison tbody tr')].map((row) => {
+            const label = row.cells[0];
+            const longest = label.textContent.split(/\s+/).sort((a, b) => b.length - a.length)[0];
+            const probe = Object.assign(document.createElement('span'), { textContent: longest });
+            probe.style.whiteSpace = 'nowrap';
+            label.append(probe);
+            const fits = probe.getBoundingClientRect().width <= label.getBoundingClientRect().width;
+            probe.remove();
+            return { label: label.textContent, fits, figures: [...row.cells].slice(1).map((cell) => cell.textContent) };
+        }));
+        const runningRow = inRupees.find((row) => row.label === 'Running cost');
+        assert.ok(runningRow && runningRow.figures.every((figure) => /^[+−]?[\d,.]+ (crore|lakh)$/.test(figure)), JSON.stringify(runningRow));
+        assert.ok(inRupees.every((row) => row.fits), JSON.stringify(inRupees));
+        // Each sum said in crore or lakh shows its exact figure on hover, in the comparison and in the headline.
+        assert.match(await page.getAttribute('#scenarioResult .comparison tbody tr:last-child td:nth-child(2) .exact', 'title'), /^[\d,]+ INR$/);
+        assert.match(await page.getAttribute('#scenarioResult .headline .exact', 'title'), /^[\d,]+ INR$/);
+        await fitsPanel('the comparison in rupees');
         const ours = host.requests.splice(requestsBefore);
         assert.ok(ours.every((url) => /arcgis\.com\/.*Chokepoints/.test(url)), `only the chokepoints' traffic was fetched: ${ours.join(', ')}`);
         noErrors();

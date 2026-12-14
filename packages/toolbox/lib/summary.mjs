@@ -7,8 +7,33 @@ import { listed, lostSalesOf } from './categories.mjs';
 
 const day = 86400;
 const number = (value, digits = 0) => Number(value).toLocaleString('en', { maximumFractionDigits: digits, minimumFractionDigits: digits });
+// Rupees as they are written in India: digits grouped in lakh and crore (8,80,76,70,390), and a large sum in a sentence
+// in lakh or crore (880.8 crore). Any other money, or none, as it was.
+export const inRupees = (currency = '') => /^(inr|₹|rs\.?|rupees?)$/i.test(String(currency).trim());
+export const moneyFigure = (value, currency = '') => (inRupees(currency) ? Number(value).toLocaleString('en-IN', { maximumFractionDigits: 0 }) : number(value));
+export function moneyWords(value, currency = '') {
+    if (!inRupees(currency)) return number(value);
+    const scaled = (amount, unit) => `${Number(amount).toLocaleString('en-IN', { maximumFractionDigits: Math.abs(amount) < 100 ? 1 : 0 })} ${unit}`;
+    return Math.abs(value) >= 1e7 ? scaled(value / 1e7, 'crore') : Math.abs(value) >= 1e5 ? scaled(value / 1e5, 'lakh') : moneyFigure(value, currency);
+}
 // A sum of money as it is written: with what the user says money is in, when they have said ("35,781 INR").
-export const money = (value, currency = '') => `${number(value)}${currency ? ` ${currency}` : ''}`;
+export const money = (value, currency = '') => `${moneyWords(value, currency)}${currency ? ` ${currency}` : ''}`;
+// Each sum that escaped HTML says in lakh or crore, for the amounts given, marked so hovering over it shows it to the
+// rupee ("2.4 lakh" with "2,40,123 INR" in its title). An amount said in full, or money not in rupees, is left as it is;
+// a sum already marked is not marked again.
+export function exactSums(html, amounts, currency = '') {
+    if (!inRupees(currency)) return html;
+    const attribute = (text) => String(text).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    let marked = html;
+    for (const amount of amounts) {
+        const value = Math.abs(Number(amount) || 0);
+        const words = moneyWords(value, currency);
+        if (!/ (lakh|crore)$/.test(words)) continue;
+        const pattern = new RegExp(`(^|[^\\d,.>])${words.replace(/[.]/g, '\\.')}(?![\\d])`);
+        marked = marked.replace(pattern, `$1<span class="exact" title="${attribute(`${moneyFigure(value, currency)} ${currency}`)}">${words}</span>`);
+    }
+    return marked;
+}
 // What money is in, for a sentence: the user's word, or that none was given.
 export const moneyIn = (currency = '') => (currency ? currency : 'no currency (the figures you gave, and the placeholders you did not replace, as they are)');
 // What the user typed as their currency, made fit to show: trimmed, at most 12 characters.
@@ -103,7 +128,7 @@ export const unchangedText = 'This run is the baseline\'s in every figure, to th
 // `lostSales`: sales were lost, so a fall in cost is said to be from carrying less; `unpricedWait`: boxes waited longer
 // in a port's yard that has no yard cost, so a fall in cost is not a saving, and is said so.
 export const costParts = [['transport', 'transport'], ['fleet', 'the fleet'], ['holding', 'holding stock'], ['yard', 'the yard']];
-export function runningCostWords(totals, { lostSales = false, unpricedWait = false } = {}) {
+export function runningCostWords(totals, { lostSales = false, unpricedWait = false, currency = '' } = {}) {
     const sum = (side) => costParts.reduce((total, [key]) => total + (totals[key]?.[side] ?? 0), 0);
     const [scenario, baseline] = [sum('scenario'), sum('baseline')];
     const change = scenario - baseline;
@@ -113,7 +138,7 @@ export function runningCostWords(totals, { lostSales = false, unpricedWait = fal
         .filter(([, value]) => value?.baseline > 0 && Math.abs(value.scenario - value.baseline) / value.baseline >= 0.05)
         .map(([words, value]) => `${words} ${value.scenario > value.baseline ? 'up' : 'down'} ${percent(Math.abs(value.scenario - value.baseline) / value.baseline)}`);
     const whole = share < 0.0005 ? 'running costs as in the baseline'
-        : `running costs ${change > 0 ? 'up' : 'down'} ${number(Math.abs(change))} (${percent(share)}) against the baseline${change < 0 && lostSales ? ', as less was carried' : ''}`;
+        : `running costs ${change > 0 ? 'up' : 'down'} ${moneyWords(Math.abs(change), currency)} (${percent(share)}) against the baseline${change < 0 && lostSales ? ', as less was carried' : ''}`;
     const said = moved.length ? `${whole}, ${listed(moved)}` : whole;
     return change < 0 && unpricedWait ? `${said}, while the boxes waiting longer in the yard cost nothing: give the port a yard cost to count them` : said;
 }

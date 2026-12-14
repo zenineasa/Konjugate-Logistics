@@ -11,6 +11,10 @@
     --panel-width: 420px;
 }
 * { box-sizing: border-box; }
+/* Scroll bars in the theme's colours, thin, instead of the system's light ones: the panel, the site list, every list
+   that scrolls. scrollbar-color is inherited; scrollbar-width is not, so it is on every element. */
+:root { scrollbar-color: var(--border-strong) transparent; }
+* { scrollbar-width: thin; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); display: flex; flex-direction: column; }
@@ -403,3 +407,5 @@ td.better { color: var(--ok); font-weight: 600; }
 .costsExplained .costInputs td.number { white-space: nowrap; }
 .costsExplained .costInputs .link { text-align: left; }
 .costsExplained ul { margin: 4px 0; padding-left: 18px; }
+/* A sum said in lakh or crore: its exact figure shows on hover. */
+.exact { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }

@@ -17,7 +17,7 @@ import { compareSites } from './lib/siteComparison.mjs';
 import { explainCosts, reportedCosts } from './lib/costs.mjs';
 import { checkedMapLink, checksumUrlOf, mapAge, mapServers } from './lib/mapServers.mjs';
 import { bytesText, keptAs, proposeSource } from './lib/mapSource.mjs';
-import { cleanCurrency, differs, money, moneyIn, outNoise, runningCostWords, sameSeries, shortDays, storesParts, unchangedText, yardLine } from './lib/summary.mjs';
+import { cleanCurrency, differs, exactSums, money, moneyFigure, moneyIn, moneyWords, outNoise, runningCostWords, sameSeries, shortDays, storesParts, unchangedText, yardLine } from './lib/summary.mjs';
 import { fleetDifference, fleetsOfBuild, fleetsToGive } from './lib/fleets.mjs';
 import { createHoliday, describeHoliday, holidayProblem } from './lib/holidays.mjs';
 import { assumedInGoods, goodsUnits, inGoods, completeFields, createPin, defaultRecipe, isCandidate, kindOf, openNetwork, linkId, linkProblem, networkFromSites, networkProblems, networkSelection, pinFromCandidate, roleIds, setCandidate, roles, routeLinks, setField, suggestLinks } from './lib/network.mjs';
@@ -3804,7 +3804,7 @@ function renderRanking() {
         ? `<td class="number${row.lost > 0.05 ? ' worse' : ''}">${number(row.lost, 1)}</td><td class="number${row.lostValue > 0.5 ? ' worse' : ''}">${number(row.lostValue)}</td>`
         : `<td class="number${row.fillDrop > 0.0005 ? ' worse' : ''}">${number(row.fillDrop * 100, 1)}</td><td class="number${row.wait > 0.01 ? ' worse' : ''}">${number(row.wait, 2)}</td>`);
     panel.innerHTML = `
-        <p class="headline">${escape(rankingHeadline(ranking, harmless.length))}</p>
+        <p class="headline">${exactSums(escape(rankingHeadline(ranking, harmless.length)), [ranking.rows[0]?.lostValue], state.currency)}</p>
         ${stale ? notice('warning', 'The network has been built again since these were run: run them again to rank it as it is now.') : ''}
         <table class="business" id="rankingTable"><thead><tr><th></th><th title="Each for ${number(ranking.days)} days from day ${number(ranking.start)}">If</th>${head}<th></th></tr></thead>
             <tbody>${ranking.rows.map((row, index) => `<tr><td class="number">${index + 1}</td><td>${escape(row.what)}${hasStores && row.storesOut ? `<div class="basis">${number(row.storesOut)} store${row.storesOut === 1 ? '' : 's'} out${row.of?.length ? ` of ${escape(listed(row.of))}` : ''}, the longest ${number(row.longest, 1)} days</div>` : ''}${row.unchanged ? '<div class="basis worse">its run is the baseline\'s to the last digit: it touches nothing that moves, or was never applied</div>' : ''}</td>${cells(row)}<td class="action"><button class="link" type="button" data-run-failure="${index}" title="Run this one alone, for its map and details">Run</button></td></tr>`).join('')}</tbody></table>
@@ -4578,7 +4578,8 @@ function comparedRun(result) {
     return (state.compareWith === undefined ? others.at(-1) : others.find((run) => run.number === state.compareWith)) ?? null;
 }
 
-// The two runs' business figures side by side, with the difference: better in green, worse in red.
+// The two runs' business figures side by side, with the difference: better in green, worse in red. Three columns of
+// figures share the panel, so money is said as the headline says it (crore and lakh in rupees), not digit by digit.
 function renderComparison(result) {
     const others = state.runs.filter((run) => run.number !== result.run);
     if (!result.run || !others.length) return '';
@@ -4590,6 +4591,8 @@ function renderComparison(result) {
     const latest = state.runs.find((run) => run.number === result.run);
     if (!latest) return `<div class="comparison">${choose}</div>`;
     const percent = (value) => `${number(value * 100, 1)}%`;
+    // A sum in lakh or crore, its exact figure on hover.
+    const moneyCell = (value) => exactSums(moneyWords(value, state.currency), [value], state.currency);
     const outOf = (run) => run.stores.filter((item) => item.out > outNoise);
     const longest = (run) => Math.max(0, ...run.stores.map((item) => item.out));
     const hasStores = latest.stores.length && other.stores.length;
@@ -4601,14 +4604,14 @@ function renderComparison(result) {
             ['Stores that ran out', (run) => outOf(run).length, (value) => number(value), false, 0.5],
             ['Longest a store was out (days)', longest, (value) => number(value, 1), false, 0.05],
             [`Sales lost (${goods()})`, (run) => run.totals.lost?.scenario ?? 0, (value) => number(value, 1), false, 0.05],
-            ['Value of sales lost', (run) => run.totals.lostValue?.scenario ?? 0, (value) => number(value), false, 0.5],
+            ['Value of sales lost', (run) => run.totals.lostValue?.scenario ?? 0, moneyCell, false, 0.5],
             // By category, for those both runs carried.
             ...(latest.byCategory ?? []).filter((item) => other.byCategory?.some((each) => each.name === item.name))
                 .map((item) => [`Sales lost, ${escape(item.name)} (${goods()})`, (run) => run.byCategory.find((each) => each.name === item.name)?.lost ?? 0, (value) => number(value, 1), false, 0.05])
         ] : []),
         ...(latest.yard !== undefined && other.yard !== undefined ? [['Longest in a port\'s yard (hours)', (run) => run.yard, (value) => number(value, 1), false, 0.05]] : []),
         ...(latest.totals.wait && other.totals.wait ? [['Days an order waited', (run) => run.totals.wait.scenario, (value) => number(value, 2), false, 0.01]] : []),
-        ['Running cost', (run) => runningCost(run.totals).scenario, (value) => number(value), false, 0.5]
+        ['Running cost', (run) => runningCost(run.totals).scenario, moneyCell, false, 0.5]
     ];
     const body = rows.map(([label, value, format, higherIsBetter, noise, formatDifference, relative]) => {
         const [now, then] = [value(latest), value(other)];
@@ -4684,8 +4687,16 @@ function scenarioHeadline(result) {
     const lostSales = totals.lost ? totals.lost.scenario - totals.lost.baseline > 0.05 : false;
     // Boxes kept waiting longer in a yard that costs nothing: a fall in cost is not a saving.
     const unpricedWait = !totals.yard && (result.ports ?? []).some((port) => port.yard && port.yard.scenario - port.yard.baseline > Math.max(1, 0.05 * port.yard.baseline));
-    const costs = result.absolute ? `running costs of ${number(cost.scenario)} since day ${number(result.start)}` : runningCostWords(totals, { lostSales, unpricedWait });
+    const costs = result.absolute ? `running costs of ${moneyWords(cost.scenario, state.currency)} since day ${number(result.start)}` : runningCostWords(totals, { lostSales, unpricedWait, currency: state.currency });
     return `${parts.map((part, index) => (index && !part.startsWith('and ') ? `, ${part}` : index ? ` ${part}` : part)).join('')}; ${costs}.`;
+}
+
+// The sums a result's headline says, so each said in lakh or crore can show its exact figure on hover: the sales lost
+// beyond the baseline's, and the running cost, or its change.
+function headlineSums(result) {
+    const totals = result.totals ?? {};
+    const cost = runningCost(totals);
+    return [(totals.lostValue?.scenario ?? 0) - (totals.lostValue?.baseline ?? 0), result.absolute ? cost.scenario : cost.scenario - cost.baseline];
 }
 
 function renderScenarioResult() {
@@ -4729,16 +4740,16 @@ function renderScenarioResult() {
             <tbody>
                 ${totalsRow('Share of demand met', result.totals.fill, percent, { lowerIsWorse: true, noise: 0.001 }, 'Of what was ordered since the scenario started, the share sold or delivered by the end of the run')}
                 ${result.totals.lost ? totalsRow(`Sales lost (${goods()})`, result.totals.lost, (value) => number(value, 1), { noise: 0.05 }, 'Sales the stores could not make for want of stock, whose shoppers went elsewhere rather than wait') : ''}
-                ${result.totals.lostValue ? totalsRow(costLabel('lostValue'), result.totals.lostValue, (value) => number(value), {}, 'The sales lost, at each store\'s value of a pallet sold') : ''}
+                ${result.totals.lostValue ? totalsRow(costLabel('lostValue'), result.totals.lostValue, (value) => moneyFigure(value, state.currency), {}, 'The sales lost, at each store\'s value of a pallet sold') : ''}
                 ${result.totals.wasted ? totalsRow(`Goods wasted (${goods()})`, result.totals.wasted, (value) => number(value, 1), { noise: 0.05 }, 'Goods past their shelf life: what a warehouse or a store held beyond what it could send out or sell in time') : ''}
-                ${['transport', 'fleet', 'holding', ...(result.totals.yard ? ['yard'] : [])].map((key) => totalsRow(costLabel(key), result.totals[key], (value) => number(value))).join('')}
-                ${totalsRow(costLabel('running'), running, (value) => number(value), {}, result.totals.yard ? 'Transport, fleet, holding and yard costs together' : 'Transport, fleet and holding costs together')}
+                ${['transport', 'fleet', 'holding', ...(result.totals.yard ? ['yard'] : [])].map((key) => totalsRow(costLabel(key), result.totals[key], (value) => moneyFigure(value, state.currency))).join('')}
+                ${totalsRow(costLabel('running'), running, (value) => moneyFigure(value, state.currency), {}, result.totals.yard ? 'Transport, fleet, holding and yard costs together' : 'Transport, fleet and holding costs together')}
             </tbody></table>` : '';
     const detailTotals = result.totals ? `
         <table><thead><tr>${totalsHead}</tr></thead>
             <tbody>
                 ${result.totals.wait ? totalsRow('Days an order waited', result.totals.wait, (value) => number(value, 2), { noise: 0.01 }, `The time an order spent waiting in a ${view()?.stores ? 'store\'s or customer area\'s' : 'town\'s'} backlog, averaged over every order since the scenario started`) : ''}
-                ${totalsRow(costLabel('backlog'), result.totals.backlog, (value) => number(value), {}, 'A charge for every order-day spent waiting: a measure of service, not money spent')}
+                ${totalsRow(costLabel('backlog'), result.totals.backlog, (value) => moneyFigure(value, state.currency), {}, 'A charge for every order-day spent waiting: a measure of service, not money spent')}
             </tbody></table>` : '';
     const ports = id.startsWith('chokepoint') ? `
         <table><thead><tr><th>Port</th><th class="number">Kept out (${goods()})</th><th class="number">arrived later</th><th class="number">never arrived</th>${result.diversion ? '<th class="number">diverted here</th>' : ''}</tr></thead>
@@ -4795,7 +4806,7 @@ function renderScenarioResult() {
     const detailsWereOpen = $('#scenarioResult details.resultDetails')?.open ?? false;
     $('#scenarioResult').innerHTML = `
         <p class="small">${escape(describe)}</p>
-        ${result.totals ? `<p class="headline">${escape(scenarioHeadline(result))}</p>` : ''}
+        ${result.totals ? `<p class="headline">${exactSums(escape(scenarioHeadline(result)), headlineSums(result), state.currency)}</p>` : ''}
         ${result.clamped?.length ? notice('warning', `Some of the values this scenario supplied lie outside what the model allows, and were held to its limits, so the run differs from what was asked: ${result.clamped.join('; ')}.`) : ''}
         ${totals}${result.totals ? costPanel('result') : ''}${yardTable}${storesTable}${categoriesTable}${renderComparison(result)}
         <details class="resultDetails"${detailsWereOpen ? ' open' : ''}><summary>Details: waits, ports, lanes and stock</summary>
