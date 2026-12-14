@@ -109,8 +109,16 @@
                     </details>
                     <details id="money">
                         <summary>Money <span class="muted small" id="moneySummary"></span></summary>
-                        <p class="muted small">What your costs and values are in. The toolbox converts nothing: it writes this beside every sum. The figures a network starts with (a vehicle's costs, the value of a pallet sold) are placeholders in no currency, labelled assumed: replace them with your own, in this money.</p>
+                        <p class="muted small">What your costs and values are in, written beside every sum. The figures a network starts with (a vehicle's costs, the value of a pallet sold) are placeholders in no currency, labelled assumed: replace them with your own, in this money. With exchange rates below, a figure of yours may be given in another currency (converted when the model is built) and the results shown in another (converted for the eye: the runs stay in this money). Nothing is converted without a rate you can see.</p>
                         <div class="field"><label for="currencyInput">Money is in</label><span><input type="text" id="currencyInput" maxlength="12" placeholder="INR, EUR, ₹ …" autocomplete="off"></span></div>
+                        <div class="field" title="The results in another currency, at the rate that joins it to the network's: for someone who thinks in it. Hover over a sum for it in the network's money."><label for="showInSelect">Show results in</label><span><select id="showInSelect"></select></span></div>
+                        <div id="moneyNote"></div>
+                        <div class="rates">
+                            <b class="small">Exchange rates</b>
+                            <ul id="rateList"></ul>
+                            <div class="row small"><button class="link" type="button" id="addRateButton">+ A rate of your own</button><span class="muted">·</span><button class="link" type="button" id="fetchRatesButton" title="The European Central Bank's daily reference rates: one euro in about 30 currencies, the rupee and the dollar among them. Fetched once, when you press this.">Fetch the ECB's reference rates</button></div>
+                            <div id="ratesStatus"></div>
+                        </div>
                     </details>
                     <details id="goods">
                         <summary>Goods <span class="muted small" id="goodsSummary"></span></summary>

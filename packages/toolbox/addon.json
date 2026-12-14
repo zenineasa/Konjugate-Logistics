@@ -191,7 +191,8 @@
             "download.openstreetmap.fr",
             "nominatim.openstreetmap.org",
             "overpass-api.de",
-            "services9.arcgis.com"
+            "services9.arcgis.com",
+            "www.ecb.europa.eu"
         ]
     },
     "links": {

@@ -71,6 +71,9 @@ The command key is Ctrl on Windows and Linux and ⌘ on a Mac (see Platforms).
 | Set the hours a site keeps (open, receives, dispatches) | The hours and the days on its card (empty, every day: round the clock) | | |
 | Add or change a holiday or peak | Holidays and peaks in the Network step: its name, days, effect on each category's demand, the days before and after, and whether suppliers dispatch; Add a holiday or peak; ✕ to delete one | | |
 | Say what money is in | Money in the Network step: the currency, as a word or a symbol | | |
+| Add, change or delete an exchange rate | Money in the Network step: + A rate of your own, its figures and date; Fetch the ECB's reference rates; ✕ to delete one, or the ECB's all at once; one step to undo | | |
+| Show results in another currency | Money in the Network step: Show results in; hover over a sum for it in the network's money | | Tab to it, then the arrow keys |
+| Give a money figure in another currency | The currency beside a money figure of yours (on a site's card, a vehicle type or a category), once there are rates | | Tab to it, then the arrow keys |
 | Count goods in pallets or TEU | Goods in the Network step: pallets, or TEU for a network of containers; one step to undo | | Tab to it, then the arrow keys |
 | Run the network as planned | The network as planned, in the Scenarios step's picker; Run it as planned | | |
 | Change a category | Categories in the Network step: its name, usual share, supplier lead time, how long it keeps, the value of a pallet of it and "Needs refrigerated vehicles"; Add a category; ✕ to delete one | | |

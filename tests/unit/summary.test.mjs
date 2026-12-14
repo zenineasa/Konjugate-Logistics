@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cleanCurrency, differs, money, moneyIn, runningCostWords, sameSeries, shortDays, storesParts, unchangedText, yardLine, moneyFigure, moneyWords, inRupees, exactSums } from '../../packages/toolbox/lib/summary.mjs';
+import { cleanCurrency, differs, money, moneyIn, runningCostWords, sameSeries, shortDays, storesParts, unchangedText, yardLine, moneyFigure, moneyWords, inRupees } from '../../packages/toolbox/lib/summary.mjs';
 
 const day = 86400;
 
@@ -141,15 +141,4 @@ test('rupees are written as they are in India: lakh and crore, digits grouped in
     const totals = { transport: { scenario: 1441759657, baseline: 1442289988 }, fleet: { scenario: 462304228, baseline: 508800000 }, holding: { scenario: 1507598413, baseline: 2003352000 }, yard: { scenario: 18630293313, baseline: 9279843233 } };
     assert.match(runningCostWords(totals, { currency: 'INR' }), /^running costs up 881 crore \(67%\) against the baseline/);
     assert.match(runningCostWords(totals), /^running costs up 8,807,670,390 /);
-});
-
-test('a sum said in lakh or crore shows its exact figure on hover; one said in full, or money not in rupees, is left as it is', () => {
-    assert.equal(exactSums('running costs up 881 crore (67%)', [8807670390], 'INR'), 'running costs up <span class="exact" title="8,80,76,70,390 INR">881 crore</span> (67%)');
-    // Two amounts that say the same words each mark their own, in order.
-    assert.equal(exactSums('2.4 lakh, then 2.4 lakh', [240123, 241000], 'INR'), '<span class="exact" title="2,40,123 INR">2.4 lakh</span>, then <span class="exact" title="2,41,000 INR">2.4 lakh</span>');
-    // A sign or a negative amount is the same sum; a figure that only ends in the same digits is not it.
-    assert.equal(exactSums('−73.4 crore', [-734000000], '₹'), '−<span class="exact" title="73,40,00,000 ₹">73.4 crore</span>');
-    assert.equal(exactSums('173.4 crore', [734000000], 'INR'), '173.4 crore');
-    assert.equal(exactSums('worth 972 INR', [972], 'INR'), 'worth 972 INR');
-    assert.equal(exactSums('up 2.4 lakh', [240123], 'EUR'), 'up 2.4 lakh');
 });

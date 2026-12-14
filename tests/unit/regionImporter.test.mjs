@@ -35,7 +35,8 @@ test('the manifest declares a file role for every kind the importer reads, and e
     assert.deepEqual(importer.files.map((file) => file.role), [...osmRoles, ...portwatchRoles, 'extract', 'mapIndex', 'sites', 'times', 'operator']);
     const components = plugin.contributes.filter((entry) => entry.kind === 'component').map((entry) => entry.componentId);
     for (const id of templateIds) assert.ok(components.includes(id), `${id} is a component`);
-    assert.deepEqual(addon.network.hosts.sort(), ['download.bbbike.org', 'download.geofabrik.de', 'download.openstreetmap.fr', 'nominatim.openstreetmap.org', 'overpass-api.de', 'services9.arcgis.com']);
+    // (The ECB's for its exchange rates, fetched when the user asks: lib/money.mjs.)
+    assert.deepEqual(addon.network.hosts.sort(), ['download.bbbike.org', 'download.geofabrik.de', 'download.openstreetmap.fr', 'nominatim.openstreetmap.org', 'overpass-api.de', 'services9.arcgis.com', 'www.ecb.europa.eu']);
     // Maps kept for the user in Konjugate's own data folder: downloaded from those servers, or brought in from disk.
     assert.ok(addon.permissions.includes('files.store') && addon.requires.includes('storedFiles'));
     // Pages it may open in the browser, for the user to read a travel time off: only the two maps.

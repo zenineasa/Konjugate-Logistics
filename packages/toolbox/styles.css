@@ -409,3 +409,16 @@ td.better { color: var(--ok); font-weight: 600; }
 .costsExplained ul { margin: 4px 0; padding-left: 18px; }
 /* A sum said in lakh or crore: its exact figure shows on hover. */
 .exact { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+/* Exchange rates under Money, and the currency a money field of yours is given in. */
+.rates { margin-top: 8px; }
+.rates ul { list-style: none; margin: 4px 0; padding: 0; }
+.rates li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; margin: 3px 0; }
+.rates li input[type="text"] { width: 46px; text-transform: uppercase; }
+.rates li input[type="number"] { width: 84px; }
+.rates li input[type="date"] { width: 128px; }
+.rates li .spacer { flex: 1; }
+#moneyNote:empty { display: none; }
+#moneyNote { font-size: 12px; margin: 4px 0; }
+select.moneyIn { width: auto; font-size: 11px; padding: 1px 2px; }
+.field > span:has(select.moneyIn) { flex-wrap: wrap; }
+.rateRange { margin-top: -4px; }

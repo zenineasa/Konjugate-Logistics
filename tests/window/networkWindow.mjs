@@ -512,6 +512,33 @@ try {
     assert.equal(await stateOf(() => window.logisticsToolboxState.currency), 'INR');
     for (let waited = 0; waited < 50 && host.session?.currency !== 'INR'; waited += 1) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(host.session.currency, 'INR');
+    // Exchange rates: the ECB's reference rates fetched when asked (that one request, set aside so the sample region still
+    // fetches nothing), one line for them all; the results may then be shown in any currency they reach, the rate said
+    // once; undone as any change is, and kept with the session.
+    const ratesAskedFrom = host.requests.length;
+    await page.click('#fetchRatesButton');
+    await page.waitForSelector('#ratesStatus .notice.ok', { timeout: 10000 }).catch(async (error) => fail(new Error(`${error.message}\n${await page.textContent('#ratesStatus')}`)));
+    assert.deepEqual(host.requests.splice(ratesAskedFrom), ['https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml']);
+    assert.match(await page.textContent('#rateList'), /The ECB's reference rates of 11 Dec 2026: one euro in 29 currencies/);
+    assert.equal(await page.locator('#showInSelect option').count(), 30, 'the network\'s money and the 29 others the rates reach');
+    await page.selectOption('#showInSelect', 'USD');
+    assert.equal(await page.textContent('#moneyNote'), 'Money is shown in USD, converted from INR at 92.43 INR a USD (the ECB\'s reference rates of 11 Dec 2026, through EUR): hover over a sum for it in INR.');
+    assert.equal(await page.textContent('#moneySummary'), 'in INR, shown in USD');
+    await page.click('#undoButtonTool');
+    assert.deepEqual([await stateOf(() => window.logisticsToolboxState.showIn), await page.inputValue('#showInSelect'), await page.textContent('#moneyNote')], ['', '', '']);
+    await page.click('#redoButtonTool');
+    assert.equal(await stateOf(() => window.logisticsToolboxState.showIn), 'USD');
+    // A rate of the user's: a row to fill in, preferred to the ECB's chain.
+    await page.click('#addRateButton');
+    await change('#rateList li[data-rate] [data-rate-field="rate"]', '90');
+    assert.match(await page.textContent('#moneyNote'), /at 90 INR a USD \(your rate of /);
+    await page.click('#rateList li[data-rate] [data-rate-delete]');
+    assert.match(await page.textContent('#moneyNote'), /at 92\.43 INR a USD/);
+    for (let waited = 0; waited < 50 && host.session?.rates?.length !== 29; waited += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual([host.session.rates.length, host.session.showIn], [29, 'USD']);
+    await fitsPanel('the exchange rates');
+    // Back in the network's money for what follows; the rates stay.
+    await page.selectOption('#showInSelect', '');
     await page.click('#addCategoryButton');
     assert.deepEqual(await stateOf(() => window.logisticsToolboxState.categories.map((category) => category.name)), ['Ambient', 'Chilled', 'Frozen', 'Category 1']);
     await page.click('#undoButtonTool');
@@ -1274,7 +1301,7 @@ try {
         // Given a yard cost on the port's card, the boxes in the yard are charged it, in the running cost.
         await clickAt(await stateOf(() => window.logisticsToolboxState.pins.find((pin) => pin.role === 'port')));
         await page.waitForSelector('#selectionCard:not([hidden]) #field-yardCost');
-        assert.equal(await page.evaluate(() => document.querySelector('#field-yardCost').nextElementSibling.textContent), 'a pallet a day');
+        assert.equal(await page.evaluate(() => document.querySelector('#field-yardCost').parentElement.querySelector('span.muted').textContent), 'a pallet a day');
         // (A yard cost large enough to put the running cost in crore: money is in INR since step 5.)
         await page.fill('#field-yardCost', '2000000');
         await page.dispatchEvent('#field-yardCost', 'change');
@@ -1306,6 +1333,47 @@ try {
         assert.match(await page.getAttribute('#scenarioResult .comparison tbody tr:last-child td:nth-child(2) .exact', 'title'), /^[\d,]+ INR$/);
         assert.match(await page.getAttribute('#scenarioResult .headline .exact', 'title'), /^[\d,]+ INR$/);
         await fitsPanel('the comparison in rupees');
+        // Shown in dollars, for someone who thinks in them: the headline's sums converted and marked, the rupees on hover;
+        // the rate said once; what the rise comes to with the rate 10% either way; the comparison in dollars too.
+        await page.evaluate(() => { document.querySelector('#money').open = true; });
+        const shownAt = await stateOf(() => window.logisticsToolboxState.built.builtAt);
+        await page.selectOption('#showInSelect', 'USD');
+        await page.waitForFunction(() => /Money is shown in USD/.test(document.querySelector('#scenarioResult')?.textContent ?? ''), null, { timeout: 10000 }).catch(fail);
+        // For the eye only: no change to the network, so a model kept in step is not rebuilt and the result stays.
+        await page.waitForTimeout(1500);
+        assert.deepEqual([await stateOf(() => window.logisticsToolboxState.built.builtAt), await stateOf(() => Boolean(window.logisticsToolboxState.scenario)), await page.locator('#buildStatus .notice.warning').count()], [shownAt, true, 0]);
+        assert.match(await page.getAttribute('#scenarioResult .headline .exact', 'title'), /^[\d,]+ USD; [\d,]+ INR at 92\.43 INR a USD$/);
+        assert.match(await page.textContent('#scenarioResult .rateRange'), /^With the rate 10% either way \(83\.18 INR a USD to 101\.7 INR a USD\), the (rise|fall) in running costs is between [\d,.]+( million| billion)? and [\d,.]+( million| billion)? USD\.$/);
+        assert.match(await page.getAttribute('#scenarioResult .comparison tbody tr:last-child td:nth-child(2) .exact', 'title'), /^[\d,]+ USD; [\d,]+ INR at 92\.43 INR a USD$/);
+        assert.match(await page.textContent('#scenarioResult .business'), /Running cost/);
+        await fitsPanel('the results in dollars');
+        // A figure given in dollars: the port's yard cost. With no rate to the network's money the build is refused, and
+        // says why; with the ECB's rates back, it is converted when built, and said where the costs are explained.
+        await clickAt(await stateOf(() => window.logisticsToolboxState.pins.find((pin) => pin.role === 'port')));
+        await page.waitForSelector('#selectionCard:not([hidden]) [data-field-currency="yardCost"]');
+        await page.selectOption('#selectionCard [data-field-currency="yardCost"]', 'USD');
+        assert.equal(await stateOf(() => window.logisticsToolboxState.pins.find((pin) => pin.role === 'port').fields.yardCost.currency), 'USD');
+        await page.keyboard.press('Escape');
+        await page.click('#rateList [data-rate-delete-ecb]');
+        await page.evaluate(() => document.querySelector('#buildButton').click());
+        await page.waitForSelector('#buildStatus .notice.error', { timeout: 30000 }).catch(fail);
+        assert.match(await page.textContent('#buildStatus'), /'s yard cost is in USD, and no rate joins USD and INR: add one under Money, or fetch the ECB's\./);
+        await page.click('#undoButtonTool');
+        assert.equal(await stateOf(() => window.logisticsToolboxState.rates.length), 29, 'deleting the rates undone');
+        const dollarsAt = await stateOf(() => window.logisticsToolboxState.built.builtAt);
+        await page.evaluate(() => document.querySelector('#buildButton').click());
+        await page.waitForFunction((at) => window.logisticsToolboxState.built?.builtAt > at && !window.logisticsToolboxState.busy, dollarsAt, { timeout: 120000 }).catch(fail);
+        assert.equal(await stateOf(() => window.logisticsToolboxState.built.conversions.length), 1);
+        await page.click('#runScenarioButton');
+        await page.waitForFunction(() => document.querySelector('#scenarioResult .costsExplained .conversions') && !window.logisticsToolboxState.busy, null, { timeout: 120000 }).catch(fail);
+        assert.match(await page.textContent('#scenarioResult .costsExplained .conversions'), /^Given in another currency.*: yard cost2,000,000 USD a pallet a day at 92\.43 INR a USD \(the ECB's reference rates of 11 Dec 2026, through EUR\)184,850,277\.3 INR$/);
+        assert.match(await page.textContent('#scenarioResult .costsExplained'), /Values are in INR, the network's money, as the model counts them/);
+        await fitsPanel('a figure given in dollars');
+        // Back to the network's money.
+        await clickAt(await stateOf(() => window.logisticsToolboxState.pins.find((pin) => pin.role === 'port')));
+        await page.selectOption('#selectionCard [data-field-currency="yardCost"]', '');
+        await page.keyboard.press('Escape');
+        await page.selectOption('#showInSelect', '');
         const ours = host.requests.splice(requestsBefore);
         assert.ok(ours.every((url) => /arcgis\.com\/.*Chokepoints/.test(url)), `only the chokepoints' traffic was fetched: ${ours.join(', ')}`);
         noErrors();
@@ -1338,7 +1406,7 @@ try {
     assert.deepEqual(await stateOf(() => window.logisticsToolboxState.pins.find((pin) => pin.name === 'Port Alder').fields.yardHours), { value: 22.7, basis: 'user' });
     // Goods counted in TEU: an assumed figure is said in TEU (a store's 5 pallets a day, 0.5 TEU; a heavy truck's 30, 3),
     // one the user gave as given, and the whole is one step to undo.
-    const unitOf = (selector) => page.evaluate((field) => document.querySelector(field).nextElementSibling.textContent, selector);
+    const unitOf = (selector) => page.evaluate((field) => document.querySelector(field).parentElement.querySelector('span.muted').textContent, selector);
     await clickAt(await stateOf(() => window.logisticsToolboxState.pins.find((pin) => pin.name === 'Store 2')));
     await page.waitForSelector('#selectionCard:not([hidden]) #field-demand');
     assert.deepEqual([await page.inputValue('#field-demand'), await unitOf('#field-demand')], ['5', 'pallets a day']);

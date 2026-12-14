@@ -37,7 +37,7 @@ const coverField = (value, detail) => ({ key: 'cover', label: 'Stock cover', uni
 // What a store loses when its shelves are short, and what a sale is worth: the summary counts lost sales in pallets and
 // in money. 0 lost is a figure (everyone waits), so the field takes it; it is a share, so no more than 100.
 const lostField = (value, detail) => ({ key: 'lostSales', label: 'Sales lost when out', unit: '%', value, max: 100, detail });
-const saleValueField = () => ({ key: 'saleValue', label: 'Value of a pallet sold', unit: 'a pallet', goods: 'per', value: 1000, positive: true, detail: 'What its sales bring in a pallet: the summary prices the sales it loses at this. The 1,000 it starts with is a placeholder in no currency, not an estimate: give your own, in the money your costs are in.' });
+const saleValueField = () => ({ key: 'saleValue', money: true, label: 'Value of a pallet sold', unit: 'a pallet', goods: 'per', value: 1000, positive: true, detail: 'What its sales bring in a pallet: the summary prices the sales it loses at this. The 1,000 it starts with is a placeholder in no currency, not an estimate: give your own, in the money your costs are in.' });
 
 export const roles = {
     supplier: {
@@ -56,7 +56,7 @@ export const roles = {
             { key: 'yardHours', label: 'Time in the yard', unit: 'hours', value: 72, positive: true, detail: 'How long an import container waits in the yard in a normal week, from the berth to leaving by road or rail. The yard starts with that many hours of arrivals, so a disruption adds its hours to this. 72 until you give what the port measures.' },
             // What the boxes waiting in the yard cost: without it, a run that keeps them waiting reads as cheaper, since
             // fewer vehicles ran.
-            { key: 'yardCost', label: 'Yard cost', unit: 'a pallet a day', goods: 'per', value: null, positive: true, detail: 'What a box waiting in the yard costs a day, as you count it: storage, ground rent, detention or demurrage. The boxes in the yard are charged it for every day they are there, in the running cost. Empty: the yard costs nothing, and the headline says so when a run keeps boxes waiting longer.' }
+            { key: 'yardCost', money: true, label: 'Yard cost', unit: 'a pallet a day', goods: 'per', value: null, positive: true, detail: 'What a box waiting in the yard costs a day, as you count it: storage, ground rent, detention or demurrage. The boxes in the yard are charged it for every day they are there, in the running cost. Empty: the yard costs nothing, and the headline says so when a run keeps boxes waiting longer.' }
         ]
     },
     warehouse: {
@@ -65,10 +65,10 @@ export const roles = {
             { key: 'floorArea', label: 'Floor area', unit: 'm²', value: null, detail: 'Weights how much of a demand pin linked to several warehouses it serves. Empty: a typical warehouse.' },
             capacityField('The most it can hold. It never orders more than it has room for. Empty: no limit.'),
             coverField(3, 'The stock it aims to hold, in days of what it sends out, on top of what is on its way.'),
-            { key: 'holdingCost', label: 'Holding cost', unit: 'a pallet a day', goods: 'per', value: 0.5, detail: 'What a pallet in stock costs a day (space, capital, insurance).' },
+            { key: 'holdingCost', money: true, label: 'Holding cost', unit: 'a pallet a day', goods: 'per', value: 0.5, detail: 'What a pallet in stock costs a day (space, capital, insurance).' },
             // Not in the model: added to the running cost when sites are compared, and what a candidate must earn back.
-            { key: 'fixedCost', label: 'Fixed cost', unit: 'a month', value: null, positive: true, detail: 'Rent, staff and the rest of what it costs to have, whatever it handles. Counted when candidate sites are compared. Empty: nothing.' },
-            { key: 'openingCost', label: 'Cost to open', unit: 'once', value: null, positive: true, detail: 'For a candidate: what opening it costs, once. Its payback is counted against this. Empty: nothing.' }
+            { key: 'fixedCost', money: true, label: 'Fixed cost', unit: 'a month', value: null, positive: true, detail: 'Rent, staff and the rest of what it costs to have, whatever it handles. Counted when candidate sites are compared. Empty: nothing.' },
+            { key: 'openingCost', money: true, label: 'Cost to open', unit: 'once', value: null, positive: true, detail: 'For a candidate: what opening it costs, once. Its payback is counted against this. Empty: nothing.' }
         ]
     },
     store: {
@@ -109,7 +109,7 @@ export const roles = {
             { key: 'makingDays', label: 'Making time', unit: 'days', value: 0.5, positive: true, detail: 'From an order reaching it to the goods standing ready to load.' },
             capacityField('Its store of what it uses: the most it can hold. Empty: no limit.'),
             coverField(7, 'The store of what it uses it aims to hold, in days of use, on top of what is on its way: a bakery\'s week or two of flour in its silos.'),
-            { key: 'holdingCost', label: 'Holding cost', unit: 'a pallet a day', goods: 'per', value: 0.5, detail: 'What a pallet in its store costs a day.' }
+            { key: 'holdingCost', money: true, label: 'Holding cost', unit: 'a pallet a day', goods: 'per', value: 0.5, detail: 'What a pallet in its store costs a day.' }
         ]
     }
 };
@@ -149,7 +149,8 @@ export function setField(pin, key, text) {
     if (!field) return pin;
     const value = Number(text);
     pin.fields[key] = text !== '' && text !== null && Number.isFinite(value) && (field.positive ? value > 0 : value >= 0) && !(value > (field.max ?? Infinity))
-        ? { value, basis: 'user' }
+        // A figure given in another currency stays in it.
+        ? { value, basis: 'user', ...(pin.fields[key]?.currency ? { currency: pin.fields[key].currency } : {}) }
         : { value: field.value, basis: field.value === null ? null : 'assumed' };
     return pin;
 }

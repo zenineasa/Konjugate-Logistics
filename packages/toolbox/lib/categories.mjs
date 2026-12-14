@@ -17,7 +17,7 @@ export const categoryFields = [
     { key: 'leadDays', label: 'Supplier lead time', unit: 'days', digits: 2, detail: 'From an order reaching a supplier to the goods standing ready to load, unless the supplier has its own for the category.' },
     // `optional`: empty is a figure too (the goods keep), unless the category's default says otherwise.
     { key: 'shelfDays', label: 'Keeps for', unit: 'days', digits: 1, optional: true, detail: 'Its shelf life at a warehouse or a store: what a site holds beyond what it expects to send out or sell in this many days is wasted, and no site aims to hold more. Empty: the goods keep (chilled goods, 10 days, until you say).' },
-    { key: 'saleValue', label: 'Value of a pallet sold', unit: 'a pallet', goods: 'per', digits: 0, optional: true, detail: 'What a pallet of it brings when sold, at every store: the summary prices the sales lost of it at this. Empty: each store\'s own value of a pallet.' }
+    { key: 'saleValue', money: true, label: 'Value of a pallet sold', unit: 'a pallet', goods: 'per', digits: 0, optional: true, detail: 'What a pallet of it brings when sold, at every store: the summary prices the sales lost of it at this. Empty: each store\'s own value of a pallet.' }
 ];
 
 // The catalogue a new network starts with: assumptions to replace with the user's own.
@@ -68,7 +68,8 @@ export function setCategoryField(category, key, text) {
     if (!field) return category;
     const value = Number(text);
     category.fields[key] = text !== '' && text !== null && Number.isFinite(value) && value > 0
-        ? { value, basis: 'user' }
+        // A figure given in another currency stays in it.
+        ? { value, basis: 'user', ...(category.fields[key]?.currency ? { currency: category.fields[key].currency } : {}) }
         : asField(templateOf(category.id)[key]);
     return category;
 }

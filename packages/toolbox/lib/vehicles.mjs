@@ -22,8 +22,8 @@ import { assumedInGoods } from './goods.mjs';
 
 export const vehicleFields = [
     { key: 'capacity', label: 'Capacity', unit: 'pallets', goods: 'amount', digits: 1, detail: 'What one vehicle carries, in the pallets the network counts in.' },
-    { key: 'costPerKm', label: 'Cost per km', unit: 'a km', digits: 2, detail: 'Running cost (fuel, tyres, driver time on the road) per kilometre driven, loaded or empty.' },
-    { key: 'costPerDay', label: 'Cost per day', unit: 'a day', digits: 0, detail: 'Fixed cost of having one (lease, insurance, driver), busy or idle.' },
+    { key: 'costPerKm', money: true, label: 'Cost per km', unit: 'a km', digits: 2, detail: 'Running cost (fuel, tyres, driver time on the road) per kilometre driven, loaded or empty.' },
+    { key: 'costPerDay', money: true, label: 'Cost per day', unit: 'a day', digits: 0, detail: 'Fixed cost of having one (lease, insurance, driver), busy or idle.' },
     { key: 'speed', label: 'Top speed', unit: 'km/h', digits: 0, detail: 'A link takes at least its length at this speed, however fast its roads are.' },
     { key: 'loadingHours', label: 'Loading time', unit: 'hours', digits: 2, detail: 'At the origin, per trip: how quickly idle vehicles can be loaded.' }
 ];
@@ -114,7 +114,8 @@ export function setVehicleField(type, key, text) {
     const value = Number(text);
     const template = templateOf(type.id) ?? (typeMode(type) !== 'road' ? modeVehicles[typeMode(type)] : defaultVehicles[1]);
     type.fields[key] = text !== '' && text !== null && Number.isFinite(value) && value > 0
-        ? { value, basis: 'user' }
+        // A figure given in another currency stays in it.
+        ? { value, basis: 'user', ...(type.fields[key]?.currency ? { currency: type.fields[key].currency } : {}) }
         : asField(template[key]);
     return type;
 }

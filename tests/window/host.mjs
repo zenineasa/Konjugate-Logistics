@@ -26,6 +26,8 @@ export function loadPlaywright() {
 }
 
 const plugin = JSON.parse(await readFile(join(logisticsRoot, 'packages', 'engine', 'plugin.json'), 'utf8'));
+// The European Central Bank's daily reference rates of 11 December 2026, as it answered: what the window fetches when asked.
+const ecbDaily = await readFile(join(logisticsRoot, 'tests', 'fixtures', 'ecb-daily.xml'), 'utf8');
 const helpers = {
     reconcileEquationBindings: equationHelpers.reconcileEquationBindings,
     validateEquationLatex: equationHelpers.validateEquationLatex,
@@ -143,6 +145,7 @@ export async function createHost() {
             const address = new URL(url);
             if (address.hostname === 'nominatim.openstreetmap.org') return { text: JSON.stringify(placeAnswer) };
             if (address.href === 'https://overpass-api.de/api/status') return { text: 'Rate limit: 2\n2 slots available now.\n' };
+            if (address.href === 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml') return { text: ecbDaily };
             throw new Error(`${address.hostname} answered 404.`);
         },
         // As Konjugate's host does: from the cache when asked to use it and it holds the address, else fetched (and kept).

@@ -17,7 +17,8 @@ import { compareSites } from './lib/siteComparison.mjs';
 import { explainCosts, reportedCosts } from './lib/costs.mjs';
 import { checkedMapLink, checksumUrlOf, mapAge, mapServers } from './lib/mapServers.mjs';
 import { bytesText, keptAs, proposeSource } from './lib/mapSource.mjs';
-import { cleanCurrency, differs, exactSums, money, moneyFigure, moneyIn, moneyWords, outNoise, runningCostWords, sameSeries, shortDays, storesParts, unchangedText, yardLine } from './lib/summary.mjs';
+import { differs, outNoise, runningCostWords, sameSeries, shortDays, storesParts, unchangedText, yardLine } from './lib/summary.mjs';
+import { cleanCurrency, cleanRates, conversionWords, currenciesFor, currencyCode, ecbRates, ecbUrl, missingRateText, moneyFigure, moneyIn, moneyInputs, moneyView, moneyWords, rateSource, setMoneyCurrency, withEcbRates } from './lib/money.mjs';
 import { fleetDifference, fleetsOfBuild, fleetsToGive } from './lib/fleets.mjs';
 import { createHoliday, describeHoliday, holidayProblem } from './lib/holidays.mjs';
 import { assumedInGoods, goodsUnits, inGoods, completeFields, createPin, defaultRecipe, isCandidate, kindOf, openNetwork, linkId, linkProblem, networkFromSites, networkProblems, networkSelection, pinFromCandidate, roleIds, setCandidate, roles, routeLinks, setField, suggestLinks } from './lib/network.mjs';
@@ -66,7 +67,7 @@ const state = {
     roads: null, router: null,
     // The user's network: pins and links, the suggested links the user deleted and what is selected; and the vehicle
     // types its links run on.
-    pins: [], links: [], dismissed: new Set(), selection: [], selected: null, listRole: 'all', vehicles: defaultCatalogue(), categories: defaultCategoryCatalogue(), holidays: [], currency: '', goodsUnit: 'pallets',
+    pins: [], links: [], dismissed: new Set(), selection: [], selected: null, listRole: 'all', vehicles: defaultCatalogue(), categories: defaultCategoryCatalogue(), holidays: [], currency: '', rates: [], showIn: '', goodsUnit: 'pallets',
     // Suggestions from public data, by source, once asked for; the roles whose answers the host holds.
     suggestions: {}, available: new Set(), sourceTab: null,
     // When the data in hand was fetched, by kind ({ at, cached }), and whether this area was loaded fresh.
@@ -139,7 +140,7 @@ const selectedLinks = () => state.selection.filter((item) => item.kind === 'link
 // kept. Changes of one kind in quick succession (a pin nudged with the arrow keys, a figure typed) are one step.
 const history = { past: [], future: [], lastLabel: null, lastTime: 0 };
 const copyLink = (link) => ({ ...link, ...(link.vehicles ? { vehicles: link.vehicles.map((item) => ({ ...item })) } : {}) });
-const snapshot = () => ({ pins: structuredClone(state.pins), links: state.links.map(copyLink), dismissed: [...state.dismissed], selection: [...state.selection], vehicles: structuredClone(state.vehicles), categories: structuredClone(state.categories), holidays: structuredClone(state.holidays), currency: state.currency, goodsUnit: state.goodsUnit, useCalibration: Boolean(state.useCalibration) });
+const snapshot = () => ({ pins: structuredClone(state.pins), links: state.links.map(copyLink), dismissed: [...state.dismissed], selection: [...state.selection], vehicles: structuredClone(state.vehicles), categories: structuredClone(state.categories), holidays: structuredClone(state.holidays), currency: state.currency, rates: structuredClone(state.rates), showIn: state.showIn, goodsUnit: state.goodsUnit, useCalibration: Boolean(state.useCalibration) });
 function checkpoint(label, { merge = false } = {}) {
     const now = performance.now();
     if (merge && label === history.lastLabel && now - history.lastTime < 1500) { history.lastTime = now; return; }
@@ -159,6 +160,8 @@ function restore(network) {
     state.holidays = structuredClone(network.holidays ?? state.holidays);
     renderHolidays();
     state.currency = network.currency ?? '';
+    state.rates = structuredClone(network.rates ?? []);
+    state.showIn = network.showIn ?? '';
     state.goodsUnit = network.goodsUnit === 'TEU' ? 'TEU' : 'pallets';
     renderMoney();
     state.useCalibration = Boolean(network.useCalibration);
@@ -1740,7 +1743,7 @@ function renderVehicles() {
                 <button class="link remove" type="button" data-vehicle-delete title="Delete this type" aria-label="Delete ${escape(type.name)}"${state.vehicles.length === 1 ? ' disabled' : ''}>✕</button></div>
             ${vehicleFields.map((field) => {
                 const value = type.fields[field.key];
-                return `<div class="field" title="${escape(field.detail)}"><label for="vehicle-${escape(type.id)}-${field.key}">${escape(field.label)}</label><span><input type="number" min="0" step="any" id="vehicle-${escape(type.id)}-${field.key}" data-vehicle-field="${field.key}" value="${shownValue(field, value)}"> <span class="muted">${escape(shownUnit(field))}</span></span><span class="basis ${value.basis}">${escape(basisLabel[value.basis])}</span></div>`;
+                return `<div class="field" title="${escape(field.detail)}"><label for="vehicle-${escape(type.id)}-${field.key}">${escape(field.label)}</label><span><input type="number" min="0" step="any" id="vehicle-${escape(type.id)}-${field.key}" data-vehicle-field="${field.key}" value="${shownValue(field, value)}">${moneyChoice(field, value, `data-vehicle-currency="${field.key}"`)} <span class="muted">${escape(shownUnit(field))}</span></span><span class="basis ${value.basis}">${escape(basisLabel[value.basis])}</span></div>`;
             }).join('')}
             <div class="field" title="A link carries only vehicles of its own mode: trucks by road, trains by rail, barges by water"><label for="vehicle-${escape(type.id)}-mode">Runs by</label><select id="vehicle-${escape(type.id)}-mode" data-vehicle-mode>${modeIds.map((mode) => `<option value="${mode}" ${typeMode(type) === mode ? 'selected' : ''}>${modes[mode].name}</option>`).join('')}</select></div>
             <label class="row small"><input type="checkbox" data-vehicle-stores ${type.toStores ? 'checked' : ''}${typeMode(type) === 'road' ? '' : ' disabled'}> May deliver to stores and dark stores</label>
@@ -1761,6 +1764,12 @@ function renderVehicles() {
             checkpoint(`changing the ${type.name.toLowerCase()}'s ${vehicleFields.find((field) => field.key === input.dataset.vehicleField).label.toLowerCase()}`, { merge: true });
             setVehicleField(type, input.dataset.vehicleField, input.value);
             input.blur();
+            vehiclesChanged();
+        }));
+        row.querySelectorAll('[data-vehicle-currency]').forEach((choice) => choice.addEventListener('change', () => {
+            const key = choice.dataset.vehicleCurrency;
+            checkpoint(`giving the ${type.name.toLowerCase()}'s ${vehicleFields.find((field) => field.key === key).label.toLowerCase()} in ${choice.value || state.currency}`);
+            type.fields[key] = setMoneyCurrency(type.fields[key], choice.value);
             vehiclesChanged();
         }));
         row.querySelector('[data-vehicle-mode]').addEventListener('change', (event) => {
@@ -1835,12 +1844,28 @@ renderVehicles();
 // ---- holidays and peaks ------------------------------------------------------------------------------------------------
 // The network's calendar of dated events (lib/holidays.mjs): a list to add to, change and delete from, as the vehicle
 // types and the categories are. Every figure is the user's.
-// What the network's money is in: the user's word for it, written beside every sum. Nothing is converted.
+// What the network's money is in: the user's word for it, written beside every sum; the exchange rates (the user's,
+// and the ECB's reference rates when fetched); and the currency the results are shown in (lib/money.mjs).
+const shownMoney = () => moneyView({ currency: state.currency, showIn: state.showIn, rates: state.rates });
 function renderMoney() {
     const input = $('#currencyInput');
     if (!input) return;
     if (document.activeElement !== input) input.value = state.currency;
-    $('#moneySummary').textContent = state.currency ? `in ${state.currency}` : 'no currency given';
+    const money = shownMoney();
+    $('#moneySummary').textContent = state.currency ? `in ${state.currency}${money.converted ? `, shown in ${money.label}` : ''}` : 'no currency given';
+    // The currencies the results may be shown in: the network's own, and each a chain of rates joins to it; one asked
+    // for that no rate reaches any more stays, with why it is not shown.
+    const home = currencyCode(state.currency);
+    const codes = currenciesFor(state.currency, state.rates).filter((code) => code !== home);
+    if (state.showIn && !codes.includes(state.showIn) && state.showIn !== home) codes.push(state.showIn);
+    $('#showInSelect').innerHTML = `<option value="">${escape(state.currency ? `the network's money (${state.currency})` : 'the network\'s money')}</option>${codes.map((code) => `<option value="${escape(code)}">${escape(code)}</option>`).join('')}`;
+    $('#showInSelect').value = state.showIn && state.showIn !== home ? state.showIn : '';
+    $('#moneyNote').innerHTML = money.problem ? notice('warning', money.problem) : money.converted ? `<p class="small">${escape(money.note)}</p>` : '';
+    // The user's rates, each a row to change; the ECB's, one line for them all.
+    const own = state.rates.map((rate, index) => ({ rate, index })).filter(({ rate }) => rate.source !== 'ECB');
+    const ecb = state.rates.filter((rate) => rate.source === 'ECB');
+    $('#rateList').innerHTML = own.map(({ rate, index }) => `<li data-rate="${index}">1 <input type="text" maxlength="3" data-rate-field="from" value="${escape(rate.from ?? '')}" aria-label="From currency"> = <input type="number" min="0" step="any" data-rate-field="rate" value="${rate.rate ?? ''}" aria-label="Rate"> <input type="text" maxlength="3" data-rate-field="to" value="${escape(rate.to ?? '')}" aria-label="To currency"><input type="date" data-rate-field="date" value="${escape(rate.date ?? '')}" aria-label="The rate's date"><span class="basis user">yours</span><span class="spacer"></span><button class="link remove" type="button" data-rate-delete title="Delete this rate" aria-label="Delete this rate">✕</button></li>`).join('')
+        + (ecb.length ? `<li data-ecb><span>The ECB's reference rates of ${escape(rateSource([ecb[0]], 'EUR').replace(/^the ECB's reference rate of /, ''))}: one euro in ${ecb.length} currencies</span><span class="basis sourced">sourced</span><span class="spacer"></span><button class="link remove" type="button" data-rate-delete-ecb title="Delete the ECB's rates" aria-label="Delete the ECB's rates">✕</button></li>` : '');
     // And what the goods are counted in.
     if ($('#goodsUnitSelect')) $('#goodsUnitSelect').value = state.goodsUnit;
     if ($('#goodsSummary')) $('#goodsSummary').textContent = `in ${state.goodsUnit === 'TEU' ? 'TEU' : 'pallets'}`;
@@ -1850,15 +1875,98 @@ function renderMoney() {
 // (Declared, not assigned: the lists are drawn as the window loads, before this line is reached.)
 function shownValue(field, value) { return value?.basis === 'assumed' ? assumedInGoods(field, value.value, state.goodsUnit) : value?.value; }
 function shownUnit(field) { return field.goods ? inGoods(field.unit, state.goodsUnit) : field.unit; }
+// The currency a money field of the user's is given in, as a choice beside it: the network's own, or any a chain of
+// rates joins to it; beside a figure of the user's only. None while there are no rates; one given in a currency no rate
+// reaches any more stays, so the build can say why it is refused. `attribute` marks the select for its list's handler.
+function moneyChoice(field, value, attribute) {
+    if (!field.money) return '';
+    const home = currencyCode(state.currency);
+    const own = currencyCode(value?.currency);
+    const codes = currenciesFor(state.currency, state.rates);
+    const mine = value?.basis === 'user';
+    // Beside a figure of the user's only: an assumed placeholder is in no currency, and an empty field has no figure.
+    if (!own && (codes.length < 2 || !mine)) return '';
+    const options = [...new Set([...(home ? [home] : []), ...codes, ...(own ? [own] : [])])];
+    const title = mine ? 'The currency this figure is in: converted into the network\'s money when the model is built, at the rate under Money' : 'Give a figure of your own to give it in another currency';
+    return `<select class="moneyIn" ${attribute} aria-label="Currency of ${escape(field.label.toLowerCase())}" title="${escape(title)}"${mine ? '' : ' disabled'}>${home ? '' : '<option value="">as the network\'s</option>'}${options.map((code) => `<option value="${code === home ? '' : escape(code)}"${(own ?? home) === code ? ' selected' : ''}>${escape(code)}</option>`).join('')}</select>`;
+}
+// The currency the results are shown in changed: drawn again, nothing else. It is for the eye only, so it is no change
+// to the network (and does not rebuild a model kept in step, which would clear the result being read).
+function moneyShownChanged() {
+    renderMoney();
+    if (state.scenario || state.ranking || state.siteComparison) renderScenarioResult();
+    keepSessionSoon();
+}
+// The rates, or the network's currency, changed: the Money panel, the money fields' currency choices and the results
+// drawn again. The network has changed only where a figure is given in another currency (the rates then change what the
+// model is built from), or when `network` says so.
+const givenInOtherCurrency = () => [...state.pins, ...state.vehicles, ...state.categories].some((item) => Object.values(item.fields ?? {}).some((value) => value?.currency));
+function ratesChanged({ network = false } = {}) {
+    renderMoney();
+    renderVehicles();
+    renderCategories();
+    $('#selectionCard').dataset.for = '';
+    renderCard();
+    if (network || givenInOtherCurrency()) networkChanged(); else keepSessionSoon();
+    if (state.scenario || state.ranking || state.siteComparison) renderScenarioResult();
+}
+async function fetchEcbRates() {
+    $('#ratesStatus').innerHTML = notice('', 'Fetching the European Central Bank\'s reference rates…');
+    try {
+        const answer = await call(api.fetchText(ecbUrl));
+        const fetched = ecbRates(answer.text);
+        checkpoint('fetching the ECB\'s reference rates');
+        state.rates = withEcbRates(state.rates, fetched);
+        $('#ratesStatus').innerHTML = notice('ok', `${fetched.length} rates against the euro, of ${rateSource([fetched[0]], 'EUR').replace(/^the ECB's reference rate of /, '')}.`);
+        ratesChanged();
+    } catch (error) {
+        $('#ratesStatus').innerHTML = notice('error', `The ECB's rates could not be fetched: ${error.message}`);
+    }
+}
 function wireMoney() {
+    $('#showInSelect')?.addEventListener('change', (event) => {
+        const next = currencyCode(event.target.value) ?? '';
+        if (next === state.showIn) return;
+        checkpoint(next ? `showing money in ${next}` : 'showing money in the network\'s currency');
+        state.showIn = next;
+        moneyShownChanged();
+    });
+    $('#addRateButton')?.addEventListener('click', () => {
+        checkpoint('adding an exchange rate');
+        const home = currencyCode(state.currency);
+        state.rates.push({ from: home === 'USD' ? 'EUR' : 'USD', to: home ?? '', rate: null, date: today(), source: 'yours' });
+        renderMoney();
+        $('#rateList li[data-rate]:last-of-type [data-rate-field="rate"]')?.focus();
+    });
+    $('#fetchRatesButton')?.addEventListener('click', fetchEcbRates);
+    $('#rateList')?.addEventListener('change', (event) => {
+        const row = event.target.closest('li[data-rate]');
+        const rate = row && state.rates[Number(row.dataset.rate)];
+        const key = event.target.dataset.rateField;
+        if (!rate || !key) return;
+        checkpoint('changing an exchange rate', { merge: true });
+        if (key === 'rate') rate.rate = Number(event.target.value) > 0 ? Number(event.target.value) : null;
+        else if (key === 'date') rate.date = /^\d{4}-\d{2}-\d{2}$/.test(event.target.value) ? event.target.value : null;
+        else rate[key] = currencyCode(event.target.value) ?? '';
+        ratesChanged();
+    });
+    $('#rateList')?.addEventListener('click', (event) => {
+        if (event.target.closest('[data-rate-delete]')) {
+            checkpoint('deleting an exchange rate');
+            state.rates.splice(Number(event.target.closest('li[data-rate]').dataset.rate), 1);
+            ratesChanged();
+        } else if (event.target.closest('[data-rate-delete-ecb]')) {
+            checkpoint('deleting the ECB\'s rates');
+            state.rates = state.rates.filter((rate) => rate.source !== 'ECB');
+            ratesChanged();
+        }
+    });
     $('#currencyInput')?.addEventListener('change', (event) => {
         const next = cleanCurrency(event.target.value);
         if (next === state.currency) return;
         checkpoint(next ? `giving money in ${next}` : 'taking the currency off');
         state.currency = next;
-        renderMoney();
-        networkChanged();
-        if (state.scenario || state.ranking || state.siteComparison) renderScenarioResult();
+        ratesChanged({ network: true });
     });
     $('#goodsUnitSelect')?.addEventListener('change', (event) => {
         const next = event.target.value === 'TEU' ? 'TEU' : 'pallets';
@@ -1971,7 +2079,7 @@ function renderCategories() {
                 <button class="link remove" type="button" data-category-delete title="Delete this category" aria-label="Delete ${escape(category.name)}"${state.categories.length === 1 ? ' disabled' : ''}>✕</button></div>
             ${categoryFields.map((field) => {
                 const value = category.fields[field.key];
-                return `<div class="field" title="${escape(field.detail)}"><label for="category-${escape(category.id)}-${field.key}">${escape(field.goods ? inGoods(field.label, state.goodsUnit) : field.label)}</label><span><input type="number" min="0" step="any" id="category-${escape(category.id)}-${field.key}" data-category-field="${field.key}" value="${value.value ?? ''}"${field.optional ? ' placeholder="they keep"' : ''}> <span class="muted">${escape(shownUnit(field))}</span></span><span class="basis ${value.basis ?? ''}">${escape(basisLabel[value.basis] ?? value.basis ?? '')}</span></div>`;
+                return `<div class="field" title="${escape(field.detail)}"><label for="category-${escape(category.id)}-${field.key}">${escape(field.goods ? inGoods(field.label, state.goodsUnit) : field.label)}</label><span><input type="number" min="0" step="any" id="category-${escape(category.id)}-${field.key}" data-category-field="${field.key}" value="${value.value ?? ''}"${field.optional ? ' placeholder="they keep"' : ''}>${moneyChoice(field, value, `data-category-currency="${field.key}"`)} <span class="muted">${escape(shownUnit(field))}</span></span><span class="basis ${value.basis ?? ''}">${escape(basisLabel[value.basis] ?? value.basis ?? '')}</span></div>`;
             }).join('')}
             <label class="row small" title="Chilled and frozen goods: carried only by vehicle types ticked Refrigerated"><input type="checkbox" data-category-chilled ${category.chilled ? 'checked' : ''}> Needs refrigerated vehicles</label>
         </li>`).join('');
@@ -1989,6 +2097,12 @@ function renderCategories() {
             checkpoint(`changing ${category.name}'s ${categoryFields.find((field) => field.key === input.dataset.categoryField).label.toLowerCase()}`, { merge: true });
             setCategoryField(category, input.dataset.categoryField, input.value);
             input.blur();
+            categoriesChanged();
+        }));
+        row.querySelectorAll('[data-category-currency]').forEach((choice) => choice.addEventListener('change', () => {
+            const key = choice.dataset.categoryCurrency;
+            checkpoint(`giving ${category.name}'s ${categoryFields.find((field) => field.key === key).label.toLowerCase()} in ${choice.value || state.currency}`);
+            category.fields[key] = setMoneyCurrency(category.fields[key], choice.value);
             categoriesChanged();
         }));
         row.querySelector('[data-category-chilled]').addEventListener('change', (event) => {
@@ -2471,7 +2585,7 @@ function renderCard() {
             ${roles[pin.role].fields.map((field) => {
                 const value = pin.fields[field.key] ?? {};
                 const placeholder = field.key === 'teuPerDay' ? (found?.activity ? 'from PortWatch' : `${number(state.portVolume ?? 100)} assumed`) : field.key === 'capacity' ? 'no limit' : field.key === 'makes' ? 'half as much again' : '';
-                return `<div class="field" title="${escape(field.detail)}"><label for="field-${field.key}">${escape(field.goods ? inGoods(field.label, state.goodsUnit) : field.label)}</label><span><input type="number" min="0"${field.max ? ` max="${field.max}"` : ''} step="any" id="field-${field.key}" data-field="${field.key}" value="${shownValue(field, value) ?? ''}" placeholder="${escape(placeholder)}"> <span class="muted">${escape(shownUnit(field))}</span></span><span class="basis ${value.basis ?? ''}">${escape(basisLabel[value.basis] ?? '')}</span></div><div class="detail help">${escape(field.detail)}</div>`;
+                return `<div class="field" title="${escape(field.detail)}"><label for="field-${field.key}">${escape(field.goods ? inGoods(field.label, state.goodsUnit) : field.label)}</label><span><input type="number" min="0"${field.max ? ` max="${field.max}"` : ''} step="any" id="field-${field.key}" data-field="${field.key}" value="${shownValue(field, value) ?? ''}" placeholder="${escape(placeholder)}">${moneyChoice(field, value, `data-field-currency="${field.key}"`)} <span class="muted">${escape(shownUnit(field))}</span></span><span class="basis ${value.basis ?? ''}">${escape(basisLabel[value.basis] ?? '')}</span></div><div class="detail help">${escape(field.detail)}</div>`;
             }).join('')}
             ${renderRecipe(pin)}
             ${renderMix(pin)}
@@ -2491,6 +2605,13 @@ function renderCard() {
         card.querySelectorAll('[data-field]').forEach((input) => input.addEventListener('change', () => {
             checkpoint(`changing ${pin.name}'s ${input.dataset.field}`, { merge: true });
             setField(pin, input.dataset.field, input.value);
+            card.dataset.for = '';
+            networkChanged();
+        }));
+        card.querySelectorAll('[data-field-currency]').forEach((choice) => choice.addEventListener('change', () => {
+            const key = choice.dataset.fieldCurrency;
+            checkpoint(`giving ${pin.name}'s ${key} in ${choice.value || state.currency}`);
+            pin.fields[key] = setMoneyCurrency(pin.fields[key], choice.value);
             card.dataset.for = '';
             networkChanged();
         }));
@@ -3010,6 +3131,15 @@ $('#operatorFileButton').addEventListener('click', async () => {
 // The port settings show once the network has a port.
 const showPortSettings = () => { $('#portSettings').hidden = !state.pins.some((pin) => pin.role === 'port'); };
 
+// The network's inputs with each figure given in another currency converted into its money, at the rates under Money
+// (lib/money.mjs): what a model is built from. Refused, with why, when a figure's currency has no rate to the network's.
+const moneyFieldLabel = ({ kind, key }) => (kind === 'vehicle' ? vehicleFields : kind === 'category' ? categoryFields : Object.values(roles).flatMap((role) => role.fields)).find((field) => field.key === key)?.label ?? key;
+function givenInputs({ refuse: refused = true } = {}) {
+    const given = moneyInputs({ pins: state.pins, vehicles: state.vehicles, categories: state.categories }, state.currency, state.rates);
+    if (refused && given.missing.length) throw new Error(given.missing.map((item) => missingRateText(item, state.currency, moneyFieldLabel(item))).join(' '));
+    return given;
+}
+
 async function build({ focus = false } = {}) {
     // Asked while something else runs (another build, a fetch, a scenario): build once that ends, if anything changed
     // after the last build began, so no change is lost and nothing is rebuilt for nothing.
@@ -3020,9 +3150,10 @@ async function build({ focus = false } = {}) {
     try {
         if (state.router) routeLinks(state.pins, state.links, state.router, state.lines);
         // The host accepts 2 MB of options: a large network's roads are left out, and its lanes drawn straight.
-        let network = networkSelection(state.pins, state.links, { catalogue: state.vehicles, categories: state.categories, holidays: state.holidays, unit: state.goodsUnit });
+        const given = givenInputs();
+        let network = networkSelection(given.pins, state.links, { catalogue: given.vehicles, categories: given.categories, holidays: state.holidays, unit: state.goodsUnit });
         const straight = JSON.stringify(network).length > maximumNetworkBytes;
-        if (straight) network = networkSelection(state.pins, state.links, { paths: false, catalogue: state.vehicles, categories: state.categories, holidays: state.holidays, unit: state.goodsUnit });
+        if (straight) network = networkSelection(given.pins, state.links, { paths: false, catalogue: given.vehicles, categories: given.categories, holidays: state.holidays, unit: state.goodsUnit });
         const answer = await call(api.runImport(importerId, {
             step: 'buildNetwork', ...(state.bbox ? { bbox: state.bbox } : {}), network,
             settings: { portTeuPerDay: state.portVolume, arrivals: $('#arrivalsSelect').value, historyFrom: $('#historyFromInput').value || null, ...conversion(), operator: null, standbyPorts: [...state.standby], timeFactor: timeFactor() }
@@ -3031,6 +3162,8 @@ async function build({ focus = false } = {}) {
         state.built = answer.data;
         // When it was built: two runs on different builds ran on different networks, and their comparison says so.
         state.built.builtAt = Date.now();
+        // The figures given in another currency, and what each came to: said where the costs are explained.
+        state.built.conversions = given.conversions;
         // The host now holds this model, so a scenario can run on it.
         state.imported = true;
         state.builtEdits = editsAtStart;
@@ -3230,7 +3363,7 @@ function sessionState() {
         version: 2, place: state.place ? { display_name: state.place.display_name, boundingbox: state.place.boundingbox } : null,
         margin: String(marginKilometres()), bbox: state.bbox, roadLevel: state.roadLevel, sample: Boolean(state.sample), portVolume: state.portVolume,
         // Links without their legs, which are routed again when the session is restored (from the same roads, the same legs).
-        holidays: state.holidays, currency: state.currency, goodsUnit: state.goodsUnit, extract: state.extract, extractStored: state.extractFile?.stored ?? null, pins: state.pins, links: state.links.map(({ id, from, to, basis, mode, vehicles, time, backup, share }) => ({ id, from, to, basis, ...(mode && mode !== 'road' ? { mode } : {}), ...(vehicles ? { vehicles } : {}), ...(time ? { time } : {}), ...(backup ? { backup: true } : {}), ...(Number(share) > 0 ? { share: Number(share) } : {}) })), vehicles: state.vehicles, categories: state.categories,
+        holidays: state.holidays, currency: state.currency, rates: state.rates, showIn: state.showIn, goodsUnit: state.goodsUnit, extract: state.extract, extractStored: state.extractFile?.stored ?? null, pins: state.pins, links: state.links.map(({ id, from, to, basis, mode, vehicles, time, backup, share }) => ({ id, from, to, basis, ...(mode && mode !== 'road' ? { mode } : {}), ...(vehicles ? { vehicles } : {}), ...(time ? { time } : {}), ...(backup ? { backup: true } : {}), ...(Number(share) > 0 ? { share: Number(share) } : {}) })), vehicles: state.vehicles, categories: state.categories,
         useCalibration: Boolean(state.useCalibration),
         dismissed: [...state.dismissed], suggestions: Object.keys(state.suggestions), available: [...state.available], listRole: state.listRole,
         built: state.built, keepInStep: $('#keepInStep').checked,
@@ -3334,6 +3467,8 @@ async function restoreSession() {
         state.holidays = Array.isArray(saved.holidays) ? saved.holidays : [];
         renderHolidays();
         state.currency = cleanCurrency(saved.currency);
+        state.rates = cleanRates(saved.rates);
+        state.showIn = currencyCode(saved.showIn) ?? '';
         state.goodsUnit = saved.goodsUnit === 'TEU' ? 'TEU' : 'pallets';
         renderMoney();
         state.useCalibration = Boolean(saved.useCalibration);
@@ -3639,7 +3774,8 @@ function renderSiteHint() {
 // The model of the network with these candidates open, built in the host (not shown in the canvas).
 async function importVariant(open) {
     if (state.router) routeLinks(state.pins, state.links, state.router, state.lines);
-    const choose = (paths) => networkSelection(state.pins, state.links, { paths, catalogue: state.vehicles, categories: state.categories, open, holidays: state.holidays, unit: state.goodsUnit });
+    const given = givenInputs();
+    const choose = (paths) => networkSelection(given.pins, state.links, { paths, catalogue: given.vehicles, categories: given.categories, open, holidays: state.holidays, unit: state.goodsUnit });
     let network = choose(true);
     if (JSON.stringify(network).length > maximumNetworkBytes) network = choose(false);
     const answer = await call(api.runImport(importerId, {
@@ -3655,12 +3791,14 @@ function quietRun(common) {
     return { id: 'demandSurge', supplied: { byParameter: { baseDemand: { entities: [town.name], samples: { [town.name]: heldPath({ outside: town.demand, inside: town.demand, ...common }) } } } }, lanes: [], describe: 'Normal weeks.' };
 }
 async function compareCandidates(start, runTime, status) {
-    const candidates = state.pins.filter(isCandidate);
+    // Fixed costs and costs to open in the network's money, as the models are built.
+    const given = givenInputs();
+    const candidates = given.pins.filter(isCandidate);
     if (!candidates.length) throw new Error('Place a warehouse, tick A candidate on its card and link it first: there is no candidate to compare.');
     const stress = $('#siteStressSelect').value;
     const duration = Number($('#durationInput').value) * day;
     const common = { start, duration, forkAt: start, runTime };
-    const fixedOf = (open) => openNetwork(state.pins, state.links, open).pins.reduce((sum, pin) => sum + (Number(pin.fields?.fixedCost?.value) > 0 ? Number(pin.fields.fixedCost.value) : 0), 0);
+    const fixedOf = (open) => openNetwork(given.pins, state.links, open).pins.reduce((sum, pin) => sum + (Number(pin.fields?.fixedCost?.value) > 0 ? Number(pin.fields.fixedCost.value) : 0), 0);
     const variants = [{ name: 'As it is', candidate: null, open: [] }, ...candidates.map((pin) => ({ name: `With ${pin.name}`, candidate: pin.name, open: [pin.id], openingCost: Number(pin.fields?.openingCost?.value) > 0 ? Number(pin.fields.openingCost.value) : null }))];
     const kept = state.built;
     const rows = [];
@@ -3717,8 +3855,8 @@ function renderSiteComparison() {
         <table class="business" id="siteTable"><thead><tr><th>Network</th><th class="number" title="Transport, fleet and holding costs in normal weeks, scaled to 30 days, with the fixed costs of its sites">cost a month</th><th class="number" title="Of that: the fixed costs you gave its sites">fixed</th>${stressed ? `<th class="number">stores out</th><th class="number" title="In the disruption, from the day it starts to the end of the run">sales lost (value)</th>` : ''}</tr></thead>
             <tbody>${comparison.rows.map((row) => (row.error
         ? `<tr><td>${escape(row.name)}</td><td colspan="${stressed ? 4 : 2}" class="muted">${escape(row.verdict)}</td></tr>`
-        : `<tr><td>${escape(row.name)}${row === asIs ? '' : `<div class="basis">${escape(row.verdict)}</div>`}</td><td class="number${mark(row, row.monthlyCost, asIs.monthlyCost)}">${number(row.monthlyCost)}</td><td class="number">${number(row.fixedMonthly)}</td>${stressed ? `<td class="number${mark(row, row.stress.storesOut, asIs.stress?.storesOut)}">${number(row.stress.storesOut)}</td><td class="number${mark(row, row.stress.lostValue, asIs.stress?.lostValue)}">${number(row.stress.lostValue)}</td>` : ''}</tr>`)).join('')}</tbody></table>
-        <p class="muted small">Each network was built and run on its own over the same days. A store linked to a candidate and to another warehouse draws on both, by their size and nearness. Fixed costs and the cost to open are your figures: a site with none given counts for nothing. Costs are in ${escape(moneyIn(state.currency))}.</p>
+        : `<tr><td>${escape(row.name)}${row === asIs ? '' : `<div class="basis">${escape(row.verdict)}</div>`}</td><td class="number${mark(row, row.monthlyCost, asIs.monthlyCost)}">${moneyFigureHtml(row.monthlyCost)}</td><td class="number">${moneyFigureHtml(row.fixedMonthly)}</td>${stressed ? `<td class="number${mark(row, row.stress.storesOut, asIs.stress?.storesOut)}">${number(row.stress.storesOut)}</td><td class="number${mark(row, row.stress.lostValue, asIs.stress?.lostValue)}">${moneyFigureHtml(row.stress.lostValue)}</td>` : ''}</tr>`)).join('')}</tbody></table>
+        <p class="muted small">Each network was built and run on its own over the same days. A store linked to a candidate and to another warehouse draws on both, by their size and nearness. Fixed costs and the cost to open are your figures: a site with none given counts for nothing. Costs are in ${escape(moneyIn(shownMoney().label))}.</p>${moneyNoteHtml()}
         ${costPanel('sites')}`;
     wireCostPanel(panel);
 }
@@ -3801,19 +3939,19 @@ function renderRanking() {
         ? `<th class="number" title="Sales lost, in ${goods()}">lost</th><th class="number" title="What the sales lost were worth">value</th>`
         : '<th class="number">demand not met (points)</th><th class="number">days an order waited more</th>';
     const cells = (row) => (hasStores
-        ? `<td class="number${row.lost > 0.05 ? ' worse' : ''}">${number(row.lost, 1)}</td><td class="number${row.lostValue > 0.5 ? ' worse' : ''}">${number(row.lostValue)}</td>`
+        ? `<td class="number${row.lost > 0.05 ? ' worse' : ''}">${number(row.lost, 1)}</td><td class="number${row.lostValue > 0.5 ? ' worse' : ''}">${moneyFigureHtml(row.lostValue)}</td>`
         : `<td class="number${row.fillDrop > 0.0005 ? ' worse' : ''}">${number(row.fillDrop * 100, 1)}</td><td class="number${row.wait > 0.01 ? ' worse' : ''}">${number(row.wait, 2)}</td>`);
     panel.innerHTML = `
-        <p class="headline">${exactSums(escape(rankingHeadline(ranking, harmless.length)), [ranking.rows[0]?.lostValue], state.currency)}</p>
+        <p class="headline">${withSums((say, label) => rankingHeadline(ranking, harmless.length, { say, label }))}</p>${moneyNoteHtml()}
         ${stale ? notice('warning', 'The network has been built again since these were run: run them again to rank it as it is now.') : ''}
         <table class="business" id="rankingTable"><thead><tr><th></th><th title="Each for ${number(ranking.days)} days from day ${number(ranking.start)}">If</th>${head}<th></th></tr></thead>
             <tbody>${ranking.rows.map((row, index) => `<tr><td class="number">${index + 1}</td><td>${escape(row.what)}${hasStores && row.storesOut ? `<div class="basis">${number(row.storesOut)} store${row.storesOut === 1 ? '' : 's'} out${row.of?.length ? ` of ${escape(listed(row.of))}` : ''}, the longest ${number(row.longest, 1)} days</div>` : ''}${row.unchanged ? '<div class="basis worse">its run is the baseline\'s to the last digit: it touches nothing that moves, or was never applied</div>' : ''}</td>${cells(row)}<td class="action"><button class="link" type="button" data-run-failure="${index}" title="Run this one alone, for its map and details">Run</button></td></tr>`).join('')}</tbody></table>
-        <p class="muted small">Each failure was run on its own, with nothing done about it: no one orders elsewhere. Sales lost are in ${goods()} and values in ${escape(moneyIn(state.currency))}, beyond the baseline's. A supplier that starts nothing new still ships what it was already making, over its lead time, so a short stop of a supplier with a long lead time costs less than a road from it closed for the same days.</p>`;
+        <p class="muted small">Each failure was run on its own, with nothing done about it: no one orders elsewhere. Sales lost are in ${goods()} and values in ${escape(moneyIn(shownMoney().label))}, beyond the baseline's. A supplier that starts nothing new still ships what it was already making, over its lead time, so a short stop of a supplier with a long lead time costs less than a road from it closed for the same days.</p>`;
     panel.querySelectorAll('[data-run-failure]').forEach((button) => button.addEventListener('click', () => runFailureAlone(ranking.rows[Number(button.dataset.runFailure)])));
 }
-function rankingHeadline(ranking, harmless) {
+function rankingHeadline(ranking, harmless, { say = (sum) => moneyWords(sum, state.currency), label = state.currency } = {}) {
     const [worst] = ranking.rows;
-    const costs = worst.lostValue > 0.5 ? `losing sales worth ${money(worst.lostValue, state.currency)}` : worst.lost > 0.05 ? `losing ${number(worst.lost, 1)} ${goods()} of sales`
+    const costs = worst.lostValue > 0.5 ? `losing sales worth ${say(worst.lostValue)}${label ? ` ${label}` : ''}` : worst.lost > 0.05 ? `losing ${number(worst.lost, 1)} ${goods()} of sales`
         : worst.storesOut ? `${worst.storesOut} store${worst.storesOut === 1 ? '' : 's'} running out` : worst.fillDrop > 0.0005 ? `${number(worst.fillDrop * 100, 1)} points of demand not met` : null;
     if (!costs) return `None of the ${ranking.rows.length} failures run lost a sale or emptied a store over ${number(ranking.days)} days.`;
     const safe = harmless ? ` ${harmless} of the ${ranking.rows.length} cost nothing.` : '';
@@ -4592,7 +4730,8 @@ function renderComparison(result) {
     if (!latest) return `<div class="comparison">${choose}</div>`;
     const percent = (value) => `${number(value * 100, 1)}%`;
     // A sum in lakh or crore, its exact figure on hover.
-    const moneyCell = (value) => exactSums(moneyWords(value, state.currency), [value], state.currency);
+    const shown = shownMoney();
+    const moneyCell = (value) => shown.html(value);
     const outOf = (run) => run.stores.filter((item) => item.out > outNoise);
     const longest = (run) => Math.max(0, ...run.stores.map((item) => item.out));
     const hasStores = latest.stores.length && other.stores.length;
@@ -4661,10 +4800,34 @@ function runningCost(totals) {
     return { scenario: sum('scenario'), baseline: sum('baseline') };
 }
 
+// Money as the results show it (shownMoney): a sum in a table, every digit, marked for hovering where it is converted;
+// a sentence with its sums said and each marked (built with `say`, then escaped, then each sum put in); the note on the
+// currency shown and its rate; and, converted, what the headline's cost comes to with the rate 10% either way.
+const moneyFigureHtml = (value) => { const shown = shownMoney(); return shown.html(value, shown.figure(value)); };
+function withSums(sentence) {
+    const shown = shownMoney();
+    const sums = [];
+    const say = (value) => { sums.push(value); return `\u0001${sums.length - 1}\u0002`; };
+    return escape(sentence(say, shown.label)).replace(/\u0001(\d+)\u0002/g, (_, index) => shown.html(sums[Number(index)]));
+}
+const moneyNoteHtml = () => { const shown = shownMoney(); return shown.problem ? notice('warning', shown.problem) : shown.converted ? `<p class="small muted moneyNote">${escape(shown.note)}</p>` : ''; };
+function rateRangeHtml(result) {
+    const shown = shownMoney();
+    if (!shown.converted || result.unchanged || !result.totals) return '';
+    const cost = runningCost(result.totals);
+    const change = cost.scenario - cost.baseline;
+    if (!result.absolute && Math.abs(change) < 0.0005 * Math.max(1e-9, cost.baseline)) return '';
+    const amount = result.absolute ? cost.scenario : Math.abs(change);
+    const range = shown.range(amount);
+    const what = result.absolute ? 'the running costs come to' : `the ${change > 0 ? 'rise' : 'fall'} in running costs is`;
+    return `<p class="small muted rateRange">${escape(`With the rate ${number(range.share * 100)}% either way (${range.rates[0]} to ${range.rates[1]}), ${what} between ${moneyWords(range.low, shown.label)} and ${moneyWords(range.high, shown.label)} ${shown.label}.`)}</p>`;
+}
+
 // One sentence on what the scenario did to the business: which stores ran out and for how long, the sales lost and
 // what they were worth, and what running the network cost against the baseline. A network of towns (no stores) says
 // how much of its demand was met and how long orders waited instead.
-function scenarioHeadline(result) {
+// `say` how a sum is said and `label` what money it is in (the network's, unless the window shows it in another).
+function scenarioHeadline(result, { say = (sum) => moneyWords(sum, state.currency), label = state.currency } = {}) {
     if (result.unchanged) return unchangedText;
     const totals = result.totals;
     const parts = [];
@@ -4672,7 +4835,7 @@ function scenarioHeadline(result) {
     if (stores.length) {
         // A closed store sold nothing with stock on its shelves: it was not short of anything.
         const closed = result.siteDown && result.siteDown.kind !== 'warehouse' ? result.siteDown.site : null;
-        parts.push(...storesParts({ stores: stores.map((item) => (item.name === closed ? { ...item, shortDays: null } : item)), totals, byCategory: result.byCategory, unit: goods(), currency: state.currency, assumedValue: Boolean(result.assumedValue) }));
+        parts.push(...storesParts({ stores: stores.map((item) => (item.name === closed ? { ...item, shortDays: null } : item)), totals, byCategory: result.byCategory, unit: goods(), currency: label, say, assumedValue: Boolean(result.assumedValue) }));
     } else {
         const fell = totals.fill.baseline - totals.fill.scenario;
         parts.push(fell > 0.0005 ? `${number(totals.fill.scenario * 100, 1)}% of demand was met, against ${number(totals.fill.baseline * 100, 1)}% in the baseline` : 'Demand was met as in the baseline');
@@ -4687,16 +4850,8 @@ function scenarioHeadline(result) {
     const lostSales = totals.lost ? totals.lost.scenario - totals.lost.baseline > 0.05 : false;
     // Boxes kept waiting longer in a yard that costs nothing: a fall in cost is not a saving.
     const unpricedWait = !totals.yard && (result.ports ?? []).some((port) => port.yard && port.yard.scenario - port.yard.baseline > Math.max(1, 0.05 * port.yard.baseline));
-    const costs = result.absolute ? `running costs of ${moneyWords(cost.scenario, state.currency)} since day ${number(result.start)}` : runningCostWords(totals, { lostSales, unpricedWait, currency: state.currency });
+    const costs = result.absolute ? `running costs of ${say(cost.scenario)} since day ${number(result.start)}` : runningCostWords(totals, { lostSales, unpricedWait, currency: label, say });
     return `${parts.map((part, index) => (index && !part.startsWith('and ') ? `, ${part}` : index ? ` ${part}` : part)).join('')}; ${costs}.`;
-}
-
-// The sums a result's headline says, so each said in lakh or crore can show its exact figure on hover: the sales lost
-// beyond the baseline's, and the running cost, or its change.
-function headlineSums(result) {
-    const totals = result.totals ?? {};
-    const cost = runningCost(totals);
-    return [(totals.lostValue?.scenario ?? 0) - (totals.lostValue?.baseline ?? 0), result.absolute ? cost.scenario : cost.scenario - cost.baseline];
 }
 
 function renderScenarioResult() {
@@ -4740,16 +4895,16 @@ function renderScenarioResult() {
             <tbody>
                 ${totalsRow('Share of demand met', result.totals.fill, percent, { lowerIsWorse: true, noise: 0.001 }, 'Of what was ordered since the scenario started, the share sold or delivered by the end of the run')}
                 ${result.totals.lost ? totalsRow(`Sales lost (${goods()})`, result.totals.lost, (value) => number(value, 1), { noise: 0.05 }, 'Sales the stores could not make for want of stock, whose shoppers went elsewhere rather than wait') : ''}
-                ${result.totals.lostValue ? totalsRow(costLabel('lostValue'), result.totals.lostValue, (value) => moneyFigure(value, state.currency), {}, 'The sales lost, at each store\'s value of a pallet sold') : ''}
+                ${result.totals.lostValue ? totalsRow(costLabel('lostValue'), result.totals.lostValue, moneyFigureHtml, {}, 'The sales lost, at each store\'s value of a pallet sold') : ''}
                 ${result.totals.wasted ? totalsRow(`Goods wasted (${goods()})`, result.totals.wasted, (value) => number(value, 1), { noise: 0.05 }, 'Goods past their shelf life: what a warehouse or a store held beyond what it could send out or sell in time') : ''}
-                ${['transport', 'fleet', 'holding', ...(result.totals.yard ? ['yard'] : [])].map((key) => totalsRow(costLabel(key), result.totals[key], (value) => moneyFigure(value, state.currency))).join('')}
-                ${totalsRow(costLabel('running'), running, (value) => moneyFigure(value, state.currency), {}, result.totals.yard ? 'Transport, fleet, holding and yard costs together' : 'Transport, fleet and holding costs together')}
+                ${['transport', 'fleet', 'holding', ...(result.totals.yard ? ['yard'] : [])].map((key) => totalsRow(costLabel(key), result.totals[key], moneyFigureHtml)).join('')}
+                ${totalsRow(costLabel('running'), running, moneyFigureHtml, {}, result.totals.yard ? 'Transport, fleet, holding and yard costs together' : 'Transport, fleet and holding costs together')}
             </tbody></table>` : '';
     const detailTotals = result.totals ? `
         <table><thead><tr>${totalsHead}</tr></thead>
             <tbody>
                 ${result.totals.wait ? totalsRow('Days an order waited', result.totals.wait, (value) => number(value, 2), { noise: 0.01 }, `The time an order spent waiting in a ${view()?.stores ? 'store\'s or customer area\'s' : 'town\'s'} backlog, averaged over every order since the scenario started`) : ''}
-                ${totalsRow(costLabel('backlog'), result.totals.backlog, (value) => moneyFigure(value, state.currency), {}, 'A charge for every order-day spent waiting: a measure of service, not money spent')}
+                ${totalsRow(costLabel('backlog'), result.totals.backlog, moneyFigureHtml, {}, 'A charge for every order-day spent waiting: a measure of service, not money spent')}
             </tbody></table>` : '';
     const ports = id.startsWith('chokepoint') ? `
         <table><thead><tr><th>Port</th><th class="number">Kept out (${goods()})</th><th class="number">arrived later</th><th class="number">never arrived</th>${result.diversion ? '<th class="number">diverted here</th>' : ''}</tr></thead>
@@ -4806,7 +4961,7 @@ function renderScenarioResult() {
     const detailsWereOpen = $('#scenarioResult details.resultDetails')?.open ?? false;
     $('#scenarioResult').innerHTML = `
         <p class="small">${escape(describe)}</p>
-        ${result.totals ? `<p class="headline">${exactSums(escape(scenarioHeadline(result)), headlineSums(result), state.currency)}</p>` : ''}
+        ${result.totals ? `<p class="headline">${withSums((say, label) => scenarioHeadline(result, { say, label }))}</p>${rateRangeHtml(result)}${moneyNoteHtml()}` : ''}
         ${result.clamped?.length ? notice('warning', `Some of the values this scenario supplied lie outside what the model allows, and were held to its limits, so the run differs from what was asked: ${result.clamped.join('; ')}.`) : ''}
         ${totals}${result.totals ? costPanel('result') : ''}${yardTable}${storesTable}${categoriesTable}${renderComparison(result)}
         <details class="resultDetails"${detailsWereOpen ? ' open' : ''}><summary>Details: waits, ports, lanes and stock</summary>
@@ -4818,7 +4973,7 @@ function renderScenarioResult() {
         <table><thead><tr><th>${view()?.stores ? 'Shoppers waiting' : 'Town'}</th><th class="number">Highest backlog</th><th class="number">baseline</th><th class="number">day</th></tr></thead>
             <tbody>${towns.map((item) => `<tr><td><div class="nameWithSpark"><span>${escape(item.name)}</span>${drawSpark(item.scenPts, item.basePts, { stroke: 'var(--danger)' })}</div></td><td${worse(item.peak, item.baseline)}>${number(item.peak)}</td><td class="number">${number(item.baseline)}</td><td class="number">${number(item.day, 1)}</td></tr>`).join('')}</tbody></table>
         </details>
-        <p class="muted small">Sales lost and goods wasted are in ${goods()}; costs and values are in ${escape(moneyIn(state.currency))}, counted from the day the scenario starts.${result.assumedValue ? ' Sales lost are priced at a value of a pallet that is assumed, a placeholder: give each store, or each category, your own.' : ''} The forked run is in the canvas beside the baseline; Show in Konjugate brings it forward.</p>`;
+        <p class="muted small">Sales lost and goods wasted are in ${goods()}; costs and values are in ${escape(moneyIn(shownMoney().label))}, counted from the day the scenario starts.${result.assumedValue ? ' Sales lost are priced at a value of a pallet that is assumed, a placeholder: give each store, or each category, your own.' : ''} The forked run is in the canvas beside the baseline; Show in Konjugate brings it forward.</p>`;
     wireCostPanel($('#scenarioResult'));
     document.querySelectorAll('#scenarioResult [data-use-fleets]').forEach((button) => button.addEventListener('click', () => useFleetsOf(Number(button.dataset.run), button.dataset.useFleets)));
     $('#compareSelect')?.addEventListener('change', () => {
@@ -4837,7 +4992,9 @@ const costPanelOpen = { result: false, sites: false };
 const costLabel = (key) => reportedCosts.find((item) => item.key === key).label;
 const costNumber = (value) => (value === null || value === undefined ? 'none' : Number(value).toLocaleString('en', { maximumFractionDigits: Math.abs(value) < 10 ? 2 : 1 }));
 function explainedFor(kind) {
-    const network = { pins: state.pins, links: state.links, vehicles: state.vehicles, categories: state.categories };
+    // The inputs in the network's money, as the model was built from them.
+    const given = givenInputs({ refuse: false });
+    const network = { pins: given.pins, links: state.links, vehicles: given.vehicles, categories: given.categories };
     const edited = (state.edits ?? 0) !== (state.builtEdits ?? 0);
     if (kind === 'sites') return explainCosts({ built: state.built, network, sites: state.siteComparison, edited });
     const result = state.scenario;
@@ -4848,6 +5005,14 @@ function explainedFor(kind) {
         built: state.built, network, result, edited, builtAgain: differ(latest?.builtAt, state.built?.builtAt),
         compared: other ? { number: other.number, describe: other.describe, totals: other.totals, sameBuild: !differ(latest?.builtAt, other.builtAt) } : null
     });
+}
+// The figures given in another currency, as the model was built: each as given, its rate and where the rate came from,
+// and what it came to in the network's money.
+function conversionsHtml() {
+    const conversions = state.built?.conversions ?? [];
+    if (!conversions.length) return '';
+    const unitOf = (item) => { const field = (item.kind === 'vehicle' ? vehicleFields : item.kind === 'category' ? categoryFields : Object.values(roles).flatMap((role) => role.fields)).find((each) => each.key === item.key); return field ? shownUnit(field) : ''; };
+    return `<section class="costRule conversions"><h4>Given in another currency</h4><table class="costInputs"><tbody>${conversions.map((item) => `<tr><td>${escape(`${item.owner}: ${moneyFieldLabel(item).toLowerCase()}`)}<div class="basis">${escape(conversionWords(item, unitOf(item)))}</div></td><td class="number">${escape(costNumber(item.value))} <span class="muted">${escape(item.to)}</span></td></tr>`).join('')}</tbody></table></section>`;
 }
 function costPanel(kind) {
     if (!state.built) return '';
@@ -4877,7 +5042,8 @@ function costPanel(kind) {
         : explained.notes;
     return `<details class="costsExplained" data-panel="${kind}"${costPanelOpen[kind] ? ' open' : ''}><summary title="Or press C">How these costs are worked out</summary>
         ${notes.map((note) => `<p class="small muted">${escape(note)}</p>`).join('')}
-        <p class="small muted">Values are in ${escape(moneyIn(state.currency))} and the network's ${escape(goods())}. Each input says where it came from: yours, assumed (a default to replace with your own), routed (over the roads) or sourced. Click an input's name to see where it is set.</p>
+        <p class="small muted">Values are in ${escape(moneyIn(state.currency))}${shownMoney().converted ? ', the network\'s money, as the model counts them (not the currency the results are shown in)' : ''} and the network's ${escape(goods())}. Each input says where it came from: yours, assumed (a default to replace with your own), routed (over the roads) or sourced. Click an input's name to see where it is set.</p>
+        ${conversionsHtml()}
         ${rules}
         <section class="costRule notIncluded"><h4>What these costs leave out</h4><ul class="small">${explained.notIncluded.map((item) => `<li>${escape(item)}</li>`).join('')}</ul></section>
         ${explained.knownLimits.length ? `<section class="costRule knownLimits"><h4>Known limits</h4><ul class="small">${explained.knownLimits.map((item) => `<li>${escape(item)}</li>`).join('')}</ul></section>` : ''}
