@@ -99,7 +99,7 @@ The command key is Ctrl on Windows and Linux and ⌘ on a Mac (see Platforms).
 | Compare candidate sites | A new site, in the Scenarios step's picker: under which disruption; Build and compare them | | |
 | Rank the failures | The weakest link, in the Scenarios step's picker: tick what may fail, Run them all and rank; Run it beside one to run it alone | | |
 | Set a run beside another | Set beside, under the scenario's result (the run before it unless chosen; nothing to hide it) | | Tab to it, then the arrow keys |
-| Compare two builds on the same fleets | Give it run N's (a type), under Set beside when the two builds' fleets differ: that type's fleet on each link set as yours, its other vehicles as they were, one step to undo | | Tab to it, then Enter |
+| Compare two builds on the same fleets | Use run N's (a type), under Set beside when the two builds' fleets differ: that type's fleet on each link set as yours, its other vehicles as they were, one step to undo | | Tab to it, then Enter |
 | Read a run's details | Details, under its result | | |
 | Read how the costs are worked out, and go to an input | How these costs are worked out, under a result's costs and under a comparison of sites; an input's name goes to where it is set (a vehicle type, a site's or a link's card, a category) | The map's menu, "How these costs are worked out" | `C` opens or folds it |
 

@@ -427,3 +427,5 @@ td.better { color: var(--ok); font-weight: 600; }
 select.moneyIn { width: auto; font-size: 11px; padding: 1px 2px; }
 .field > span:has(select.moneyIn) { flex-wrap: wrap; }
 .rateRange { margin-top: -4px; }
+/* The buttons under a note that two builds' fleets differ: the toolbox's own small buttons, side by side, wrapping. */
+.fleetsDiffer .fleetButtons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

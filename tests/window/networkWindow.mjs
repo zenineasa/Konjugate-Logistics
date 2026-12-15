@@ -1254,6 +1254,8 @@ try {
         assert.match(await page.textContent('#scenarioResult .fleetsDiffer'), new RegExp(`^The two builds have different fleets: [\\d.,]+ heavy trucks in run ${before + 1} against [\\d.,]+ in run ${before}, on \\d+ links?`));
         const kept = await page.evaluate((number) => window.logisticsToolboxState.runs.find((run) => run.number === number).fleets, before);
         const vehiclesBefore = await stateOf(() => JSON.stringify(window.logisticsToolboxState.links.map((link) => link.vehicles ?? null)));
+        // The toolbox's own small buttons, worded as what they do.
+        assert.deepEqual(await page.$eval('#scenarioResult [data-use-fleets="heavyTruck"]', (button) => [button.className, button.textContent]), ['button small', `Use run ${before}'s heavy trucks`]);
         await page.click('#scenarioResult [data-use-fleets="heavyTruck"]');
         assert.match(await page.textContent('#scenarioStatus'), new RegExp(`^\\d+ links? given run ${before}'s heavy trucks, as yours on their cards; their other vehicles as they were`));
         const earlier = JSON.parse(vehiclesBefore);
